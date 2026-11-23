@@ -24,7 +24,7 @@ pub struct Slot {
     pub ext: &'static str,
 }
 
-pub const IMAGE_SLOTS: [&str; 4] = ["cover", "banner", "logo", "screenshot"];
+pub const IMAGE_SLOTS: [&str; 5] = ["cover", "banner", "logo", "screenshot", "icon"];
 pub const MAX_FILE_BYTES: u64 = 25 * 1024 * 1024;
 pub const MAX_DOWNLOAD_BYTES: usize = 15 * 1024 * 1024;
 pub const DOWNLOAD_TIMEOUT_MS: u64 = 20_000;
@@ -37,6 +37,7 @@ pub fn slot_spec(slot: &str) -> Option<Slot> {
         "banner" => (1920, 1080, "jpg"),
         "logo" => (800, 400, "png"),
         "screenshot" => (1280, 720, "jpg"),
+        "icon" => (256, 256, "png"),
         _ => return None,
     };
     Some(Slot { w, h, ext })

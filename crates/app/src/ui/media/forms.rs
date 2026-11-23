@@ -2,7 +2,7 @@
 //! with main.js's checks: libraryRequest, media:addApp's duplicate check,
 //! setEntryArt.
 use super::{art_of, image, library, md, reload, render_home, set_focus, settings, show_screen, st, toast, App};
-use crate::ui::{post, MGroup, MSlot};
+use crate::ui::{post, MFolder, MGroup, MSlot};
 use crate::win::{dialogs, image::Wic, services};
 use launchpad_core::media::art as core_art;
 use launchpad_core::art_search;
@@ -18,12 +18,15 @@ use std::rc::Rc;
 use windows::Win32::Foundation::HWND;
 
 const LIBRARIES: [(&str, &str); 2] = [("games", "Games"), ("videos", "Videos")];
-const SLOTS: [(&str, &str, &str); 4] = [
+const SLOTS: [(&str, &str, &str); 5] = [
     ("cover", "Cover", "Portrait box art, shown on game tiles"),
     ("banner", "Banner", "Wide 16:9 art, shown on video tiles and behind the library"),
     ("logo", "Logo", "Title logo with a transparent background, shown instead of the name"),
     ("screenshot", "Screenshot", "A still from the game or video"),
+    ("icon", "Icon", "Small square icon, shown in the list view"),
 ];
+/// Everything Find Art Online fills.
+const ONLINE_SLOTS: [&str; 5] = ["cover", "banner", "logo", "screenshot", "icon"];
 
 fn lib_label(l: &str) -> &'static str {
     LIBRARIES.iter().find(|(k, _)| *k == l).map_or("Games", |(_, v)| v)
@@ -84,6 +87,10 @@ pub fn activate(app: &Rc<App>, kind: &str, rest: &str) {
         ("slot-clear", slot) => set_art(app, slot, None),
         ("art", "find") => find_art(app),
         ("slot-use", slot) => art_from_url(app, slot),
+        ("folder", name) => {
+            set_folder(app, name, None);
+        }
+        ("folder-add", _) => add_folder_from_field(app),
         _ => {}
     }
 }
@@ -136,6 +143,7 @@ pub fn accepted(app: &Rc<App>, id: &str) {
     match kind {
         "app" => add_app(app),
         "slot-url" => art_from_url(app, rest),
+        "folder-new" => add_folder_from_field(app),
         _ => settings::accepted(app, kind, rest),
     }
 }
@@ -462,7 +470,12 @@ pub fn render_customize(app: &Rc<App>) {
             let (source, user) = source_text(media.and_then(|m| m.get(slot)));
             let cover = slot == "cover";
             let has = art_of(app, &e, slot).is_some();
-            let img = if has { image(app, m, &e, &[slot], card, if cover { 240.0 } else { card * 9.0 / 16.0 }, false) } else { None };
+            let h = match slot {
+                "cover" => 240.0,
+                "icon" => 128.0,
+                _ => card * 9.0 / 16.0,
+            };
+            let img = if has { image(app, m, &e, &[slot], card, h, false) } else { None };
             slots.push(MSlot {
                 slot: slot.into(),
                 label: label.into(),
@@ -476,9 +489,18 @@ pub fn render_customize(app: &Rc<App>) {
         }
         let s = st(m);
         s.set_cz_title(format!("Customize: {}", e.name()).into());
+        // Two a row.
+        let third = slots.split_off(4);
         let bottom = slots.split_off(2);
         s.set_slots_top(ModelRc::new(VecModel::from(slots)));
         s.set_slots_bottom(ModelRc::new(VecModel::from(bottom)));
+        s.set_slots_third(ModelRc::new(VecModel::from(third)));
+        let mine = e.folders();
+        let folders: Vec<MFolder> = launchpad_core::media::library::all_folders(&m.entries)
+            .into_iter()
+            .map(|f| MFolder { on: mine.iter().any(|x| x.eq_ignore_ascii_case(&f)), name: f.into() })
+            .collect();
+        s.set_cz_folders(ModelRc::new(VecModel::from(folders)));
         super::bump(m);
     });
     super::start_art();
@@ -535,6 +557,40 @@ fn set_art(app: &Rc<App>, slot: &str, buf: Option<Vec<u8>>) {
             render_home(app);
             set_focus(app, &format!("slot-file:{slot}"));
         }
+    }
+}
+
+/// The game being customized in folder `name` or out of it (`on`; None flips it).
+fn set_folder(app: &Rc<App>, name: &str, on: Option<bool>) -> bool {
+    let Some(id) = md(|m| m.customizing.clone()).flatten() else { return false };
+    let r = library_add(app, |entries| {
+        let was = entries.iter().find(|e| e.id() == id).is_some_and(|e| e.folders().iter().any(|f| f.eq_ignore_ascii_case(name)));
+        launchpad_core::media::library::set_folder(entries, &id, name, on.unwrap_or(!was))
+    });
+    match r {
+        Err(e) => {
+            toast(&e.to_string());
+            false
+        }
+        Ok(updated) => {
+            md(|m| {
+                if let Some(e) = m.entries.iter_mut().find(|e| e.id() == updated.id()) {
+                    *e = updated;
+                }
+            });
+            render_customize(app);
+            render_home(app);
+            true
+        }
+    }
+}
+
+/// Folders → Add to new folder (or Enter in its field).
+fn add_folder_from_field(app: &Rc<App>) {
+    let name = md(|m| st(m).get_cz_new_folder().to_string()).unwrap_or_default();
+    if set_folder(app, &name, Some(true)) {
+        md(|m| st(m).set_cz_new_folder("".into()));
+        set_focus(app, &format!("folder:{}", name.trim()));
     }
 }
 
@@ -603,7 +659,7 @@ impl Online {
         (o.ss.is_some() || o.sgdb.is_some()).then_some(o)
     }
 
-    /// Cover, banner and logo for a game (only the slots in `want`) as
+    /// Art for a game (only the slots in `want`) as
     /// downloaded bytes with where they came from: ScreenScraper first (by
     /// the ROM file for a console game), SteamGridDB for what's still
     /// missing. Blocking: a worker thread's. Also why ScreenScraper refused, if it did.
@@ -624,7 +680,7 @@ impl Online {
         let rest: Vec<&'static str> = want.iter().copied().filter(|w| !out.iter().any(|(s, ..)| s == w)).collect();
         if let (Some(key), false) = (&self.sgdb, rest.is_empty()) {
             if let Some(game) = art_search::sgdb_game(name, key, &mut http) {
-                for (slot, kind) in [("cover", "grids"), ("banner", "heroes"), ("logo", "logos")] {
+                for (slot, kind) in [("cover", "grids"), ("banner", "heroes"), ("logo", "logos"), ("icon", "icons")] {
                     if rest.contains(&slot) {
                         let hit = art_search::sgdb_assets(game, kind, key, &mut http).into_iter().next();
                         out.extend(hit.and_then(|h| get(&h.url)).map(|b| (slot, b, "steamgriddb")));
@@ -636,7 +692,7 @@ impl Online {
     }
 }
 
-/// Customize art → Find Art Online: the empty slots (all three when none
+/// Customize art → Find Art Online: the empty slots (all of them when none
 /// is empty) from ScreenScraper and SteamGridDB.
 fn find_art(app: &Rc<App>) {
     let Some(online) = Online::of(app) else {
@@ -645,8 +701,8 @@ fn find_art(app: &Rc<App>) {
     };
     let Some(entry) = md(|m| m.customizing.clone().and_then(|id| m.entries.iter().find(|e| e.id() == id).cloned())).flatten() else { return };
     let present = core_art::existing_art(&app.data_dir, &entry);
-    let empty: Vec<&'static str> = ["cover", "banner", "logo"].into_iter().filter(|s| !present.contains_key(*s)).collect();
-    let want = if empty.is_empty() { vec!["cover", "banner", "logo"] } else { empty };
+    let empty: Vec<&'static str> = ONLINE_SLOTS.into_iter().filter(|s| !present.contains_key(*s)).collect();
+    let want = if empty.is_empty() { ONLINE_SLOTS.to_vec() } else { empty };
     let name = entry.name().to_string();
     let platform = entry.platform().map(str::to_string);
     // A console game's file is how ScreenScraper knows the exact dump.
@@ -756,7 +812,7 @@ fn import_from(app: &Rc<App>, which: &'static str) {
                 let mut art: Vec<(&'static str, Vec<u8>, &str)> = f.art.iter().filter_map(|(slot, file)| Some((*slot, std::fs::read(file).ok()?, which))).collect();
                 if art.is_empty() {
                     if let Some(online) = &online {
-                        let (found, why) = online.art(&f.name, None, None, &["cover", "banner", "logo"]);
+                        let (found, why) = online.art(&f.name, None, None, &ONLINE_SLOTS);
                         art = found;
                         refused = refused.or(why);
                     }

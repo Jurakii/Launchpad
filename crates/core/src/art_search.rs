@@ -202,7 +202,8 @@ pub fn ss_check(login: &SsLogin, http: &mut impl SearchHttp) -> Result<String, S
 }
 
 /// Picture addresses from a ScreenScraper record for the slots in `want`:
-/// cover = box front, banner = fanart, logo = wheel. World or US art first.
+/// cover = box front, banner = fanart, logo = wheel, screenshot = an in-game
+/// shot or the title screen. World or US art first.
 pub fn ss_art(game: &Value, want: &[&'static str]) -> Vec<(&'static str, String)> {
     const REGIONS: [&str; 6] = ["wor", "us", "ss", "eu", "uk", "jp"];
     let medias: &[Value] = game.get("medias").and_then(Value::as_array).map_or(&[], Vec::as_slice);
@@ -220,7 +221,7 @@ pub fn ss_art(game: &Value, want: &[&'static str]) -> Vec<(&'static str, String)
                 .map(str::to_string)
         })
     };
-    [("cover", &["box-2D"][..]), ("banner", &["fanart", "ss"][..]), ("logo", &["wheel-hd", "wheel"][..])]
+    [("cover", &["box-2D"][..]), ("banner", &["fanart", "ss"][..]), ("logo", &["wheel-hd", "wheel"][..]), ("screenshot", &["ss", "sstitle"][..])]
         .into_iter()
         .filter(|(slot, _)| want.contains(slot))
         .filter_map(|(slot, types)| Some((slot, best(types)?)))
@@ -289,6 +290,8 @@ mod tests {
         assert!(url.contains("devpassword=p%20w") && url.contains("ssid=u") && url.contains("systemeid=1"), "{url}");
         assert!(url.contains("romnom=Sonic%202%20(World).zip&romtaille=749652"), "{url}");
         assert_eq!(ss_art(&game, &["cover", "banner", "logo"]), vec![("cover", "https://s/us.png".to_string()), ("logo", "https://s/wheelhd.png".to_string())]);
+        let shot = json!({ "medias": [{ "type": "sstitle", "region": "wor", "url": "https://s/title.png" }] });
+        assert_eq!(ss_art(&shot, &["screenshot"]), vec![("screenshot", "https://s/title.png".to_string())]);
         // A name search with no match: nothing.
         let mut http = Fake::default();
         http.replies.insert(format!("{SS}/jeuRecherche.php"), json!({ "response": { "jeux": [{}] } }));

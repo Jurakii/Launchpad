@@ -38,6 +38,12 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
 
 pub const LIBRARY_DEFAULTS_KEY: &str = "launchpad-media-library-defaults";
+/// "1": Home as a list with icons (Settings → Library).
+pub const LIST_VIEW_KEY: &str = "launchpad-media-list-view";
+
+pub fn list_view(app: &App) -> bool {
+    app.pref(LIST_VIEW_KEY).as_deref() == Some("1")
+}
 const TAB_ORDER: [&str; 3] = ["games", "videos", "all"];
 // Gamepad button numbers (standard mapping) as people call them.
 const BUTTON_NAMES: [&str; 17] = [
@@ -462,7 +468,7 @@ fn set_input(pad: bool) {
 }
 
 fn is_field(id: &str) -> bool {
-    matches!(id, "app:name" | "pf:name" | "pf:exe" | "pf:args" | "pf:platforms") || id.starts_with("color:") || id.starts_with("slot-url:")
+    matches!(id, "app:name" | "pf:name" | "pf:exe" | "pf:args" | "pf:platforms") || id.starts_with("color:") || id.starts_with("slot-url:") || id == "folder-new"
 }
 
 /// What the window's (or a field's) key does. True if it was used.
@@ -593,7 +599,9 @@ pub fn set_focus(app: &Rc<App>, id: &str) {
 /// Scrolls the screen so the focused element is in it.
 fn reveal(id: &str) {
     md(|m| {
+        // The top bar: the page goes back to its top, title and all.
         if area(id) == 1 {
+            st(m).set_page_y(0.0);
             return;
         }
         let (Some((page, _)), Some((r, _))) = (m.rects.get("page"), m.rects.get(id)) else { return };
@@ -667,7 +675,8 @@ fn render_prompts() {
 
 // ---------- Home ----------
 
-/// homeRows(): Continue, then each platform's games, then videos.
+/// homeRows(): Continue, then each folder (1.3.4), then each platform's
+/// games not in a folder, then videos.
 fn home_rows(m: &Media) -> Vec<(String, bool, Vec<usize>)> {
     let shown: Vec<usize> = (0..m.entries.len()).filter(|&i| m.tab == "all" || m.entries[i].library() == m.tab).collect();
     let e = |i: usize| &m.entries[i];
@@ -678,8 +687,16 @@ fn home_rows(m: &Media) -> Vec<(String, bool, Vec<usize>)> {
     if !played.is_empty() {
         rows.push(("Continue".to_string(), false, played));
     }
+    let folders: Vec<Vec<String>> = (0..m.entries.len()).map(|i| e(i).folders()).collect();
+    for name in launchpad_core::media::library::all_folders(&m.entries) {
+        let mut list: Vec<usize> = shown.iter().copied().filter(|&i| folders[i].iter().any(|f| f.eq_ignore_ascii_case(&name))).collect();
+        if !list.is_empty() {
+            list.sort_by(|&a, &b| compare_names(e(a).name(), e(b).name()));
+            rows.push((name, false, list));
+        }
+    }
     let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
-    for &i in shown.iter().filter(|&&i| e(i).library() == "games") {
+    for &i in shown.iter().filter(|&&i| e(i).library() == "games" && folders[i].is_empty()) {
         let key = e(i).platform().unwrap_or("").to_string();
         match groups.iter_mut().find(|(k, _)| *k == key) {
             Some((_, list)) => list.push(i),
@@ -731,7 +748,11 @@ fn tile_for(app: &App, m: &mut Media, ri: usize, i: usize, wide_row: bool) -> MT
     let wide = wide_row || e.library() == "videos";
     let slots: &[&str] = if wide { &["banner", "screenshot", "cover"] } else { &["cover", "banner", "screenshot"] };
     let (w, h) = if wide { (220.0, 124.0) } else { (150.0, 210.0) };
-    let art = image(app, m, &e, slots, w, h, true);
+    // The list shows icons, not art: decode only what's on screen.
+    let list = list_view(app);
+    let art = if list { None } else { image(app, m, &e, slots, w, h, true) };
+    let icon = if list { image(app, m, &e, &["icon"], 40.0, 40.0, false) } else { None };
+    let info = if e.library() == "videos" { "Video".to_string() } else { platform_name(e.platform()) };
     MTile {
         nav: format!("tile:{ri}:{}", e.id()).into(),
         name: e.name().into(),
@@ -739,11 +760,16 @@ fn tile_for(app: &App, m: &mut Media, ri: usize, i: usize, wide_row: bool) -> MT
         art: art.unwrap_or_default(),
         available: e.available(),
         wide,
+        has_icon: icon.is_some(),
+        icon: icon.unwrap_or_default(),
+        info: info.into(),
+        initial: e.name().chars().find(|c| c.is_alphanumeric()).map_or("?".into(), |c| c.to_uppercase().collect::<String>()).into(),
     }
 }
 
 pub fn render_home(app: &Rc<App>) {
     md(|m| {
+        st(m).set_list_view(list_view(app));
         let rows = home_rows(m);
         let mut models = Vec::new();
         let mut out = Vec::new();
@@ -850,7 +876,7 @@ fn art_done(app: &Rc<App>, results: Vec<(art::Key, Option<crate::win::image::Rgb
             for (ti, id) in ids.iter().enumerate() {
                 let Some(i) = m.entries.iter().position(|e| e.id() == id) else { continue };
                 let tile = tile_for(app, m, ri, i, wide);
-                if slint::Model::row_data(&*model, ti).is_some_and(|t| t.has_art != tile.has_art) {
+                if slint::Model::row_data(&*model, ti).is_some_and(|t| t.has_art != tile.has_art || t.has_icon != tile.has_icon) {
                     slint::Model::set_row_data(&*model, ti, tile);
                 }
             }
@@ -880,6 +906,7 @@ fn set_tab(app: &Rc<App>, tab: &'static str) {
     md(|m| {
         m.tab = tab;
         m.home_focus = None;
+        st(m).set_page_y(0.0);
     });
     render_home(app);
     if md(|m| m.screen == "home").unwrap_or(false) {

@@ -167,6 +167,11 @@ pub fn activate(app: &Rc<App>, kind: &str, rest: &str) {
             let (l, r) = library_defaults(app);
             save_library_defaults(app, l, !r);
         }
+        ("lib", "list") => {
+            app.set_pref(super::LIST_VIEW_KEY, (!super::list_view(app)).then_some("1"));
+            render_library(app);
+            super::render_home(app);
+        }
         _ => {}
     }
 }
@@ -561,6 +566,7 @@ fn render_library(app: &App) {
         let s = st(m);
         s.set_lib_type(if l == "videos" { "Videos" } else { "Games" }.into());
         s.set_lib_recursive(r);
+        s.set_list_view(super::list_view(app));
         bump(m);
     });
 }

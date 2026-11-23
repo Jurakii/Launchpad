@@ -21,13 +21,15 @@ export global MediaTheme {
     in property <color> shadow: #000000;
 }
 
-export struct MTile { nav: string, name: string, art: image, has-art: bool, available: bool, wide: bool }
+// icon / has-icon / info: the list view's (only filled while it's on).
+export struct MTile { nav: string, name: string, art: image, has-art: bool, available: bool, wide: bool, icon: image, has-icon: bool, info: string, initial: string }
 export struct MRow { title: string, wide: bool, tiles: [MTile] }
 export struct MPrompt { glyph: string, label: string }
 export struct MGroup { folder: string, platform: string, warn: bool, count: string, launch: string, launch-warn: bool }
 export struct MItem { id: string, title: string, sub: string, selected: bool }
 export struct MColor { token: string, label: string, value: string, color: color, changed: bool }
 export struct MMap { action: string, label: string, button: string, capturing: bool }
+export struct MFolder { name: string, on: bool }
 export struct MSlot { slot: string, label: string, hint: string, source: string, user: bool, art: image, has-art: bool, cover: bool }
 
 export global MediaState {
@@ -95,12 +97,18 @@ export global MediaState {
     in property <bool> map-reset-enabled;
     in property <string> lib-type;
     in property <bool> lib-recursive;
+    // Home as a list with icons (Settings → Library).
+    in property <bool> list-view;
 
     // ---------- Customize ----------
     in property <string> cz-title;
     // Cover and banner, then logo and screenshot.
     in property <[MSlot]> slots-top;
     in property <[MSlot]> slots-bottom;
+    in property <[MSlot]> slots-third;
+    // Customize's Folders card: every folder, and whether this game is in it.
+    in property <[MFolder]> cz-folders;
+    in-out property <string> cz-new-folder;
     in property <string> drop-slot;
 
     // ---------- Running ----------
@@ -581,6 +589,60 @@ component TileView inherits Nav {
     }
 }
 
+// One game in the list view: its icon, name and platform.
+component GameRow inherits Nav {
+    in property <MTile> tile;
+    height: 56px;
+    border-radius: 10px;
+    background: root.focused ? MediaTheme.raised : transparent;
+    accessible-role: button;
+    accessible-label: tile.available ? tile.name : tile.name + ", file not found";
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 14px;
+        spacing: 14px;
+        Rectangle {
+            width: 40px;
+            height: 40px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 8px;
+            clip: true;
+            background: root.tile.has-icon ? transparent : MediaTheme.panel;
+            if root.tile.has-icon: Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.tile.icon;
+                image-fit: contain;
+                opacity: root.tile.available ? 1 : 0.4;
+            }
+            // No icon: the name's first letter.
+            if !root.tile.has-icon: Text {
+                text: root.tile.initial;
+                font-size: 18px;
+                font-weight: 700;
+                color: MediaTheme.muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            text: root.tile.name;
+            font-size: 18px;
+            font-weight: root.focused ? 600 : 400;
+            color: root.tile.available ? MediaTheme.text : MediaTheme.muted;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: root.tile.available ? root.tile.info : "Not found";
+            font-size: 14px;
+            color: root.tile.available ? MediaTheme.muted : MediaTheme.warn;
+            vertical-alignment: center;
+        }
+    }
+}
+
 // One row of tiles; it scrolls sideways to keep the focused tile in view.
 component Strip inherits Rectangle {
     in property <[MTile]> tiles;
@@ -660,9 +722,14 @@ component Home inherits Page {
             spacing: 0px;
             padding-bottom: 6px;
             H2 { text: row.title; }
-            Strip {
+            if !MediaState.list-view: Strip {
                 tiles: row.tiles;
                 wide: row.wide;
+            }
+            if MediaState.list-view: VerticalLayout {
+                padding-top: 8px;
+                spacing: 2px;
+                for t in row.tiles: GameRow { tile: t; nav-id: t.nav; }
             }
         }
     }
@@ -1191,6 +1258,12 @@ component LibraryPrefs inherits VerticalLayout {
             alignment: start;
             MCheck { nav-id: "lib:recursive"; text: "Include subfolders"; checked: MediaState.lib-recursive; }
         }
+        H2 { text: "Home"; }
+        HorizontalLayout {
+            alignment: start;
+            MCheck { nav-id: "lib:list"; text: "Show games and videos as a list with icons"; checked: MediaState.list-view; }
+        }
+        Small { text: "Icons come from Customize art (Find Art Online fills them from SteamGridDB)."; }
     }
 }
 
@@ -1265,7 +1338,7 @@ component SlotCard inherits Rectangle {
         Nav {
             nav-id: "drop:" + root.s.slot;
             clickable: false;
-            height: root.s.cover ? 240px : (root.width - 36px) * 9 / 16;
+            height: root.s.cover ? 240px : root.s.slot == "icon" ? 128px : (root.width - 36px) * 9 / 16;
             border-radius: 10px;
             border-width: 2px;
             border-color: MediaState.drop-slot == root.s.slot ? MediaTheme.accent : MediaTheme.border;
@@ -1303,9 +1376,33 @@ component SlotCard inherits Rectangle {
     }
 }
 
+// Which of Home's folder rows the game is in, and a new folder for it.
+component FoldersCard inherits Rectangle {
+    border-radius: 14px;
+    background: MediaTheme.panel;
+    VerticalLayout {
+        padding: 18px;
+        spacing: 10px;
+        alignment: start;
+        Text { text: "Folders"; font-size: 18px; font-weight: 600; color: MediaTheme.text; }
+        Small { text: "Each folder is a row on Home. A game can be in several; a folder goes away when it's empty."; }
+        for f in MediaState.cz-folders: MCheck { nav-id: "folder:" + f.name; text: f.name; checked: f.on; }
+        HorizontalLayout {
+            spacing: 8px;
+            MField {
+                nav-id: "folder-new";
+                placeholder: "New folder name";
+                text <=> MediaState.cz-new-folder;
+                horizontal-stretch: 1;
+            }
+            MButton { nav-id: "folder-add"; text: "Add to new folder"; }
+        }
+    }
+}
+
 component Customize inherits Page {
     H1 { text: MediaState.cz-title; }
-    Muted { text: "Choose a file, drop one on a slot, or paste an image address. PNG or JPEG. Art you set here is kept when the library is scraped."; }
+    Muted { text: "Choose a file, drop one on a slot, or paste an image address. PNG or JPEG. Art you set here is kept when the library is scraped. Folders are at the bottom."; }
     HorizontalLayout {
         padding-top: 14px;
         alignment: start;
@@ -1322,6 +1419,12 @@ component Customize inherits Page {
         HorizontalLayout {
             spacing: 20px;
             for s in MediaState.slots-bottom: SlotCard { s: s; horizontal-stretch: 1; }
+        }
+        // The icon and the game's folders, half a row each.
+        HorizontalLayout {
+            spacing: 20px;
+            for s in MediaState.slots-third: SlotCard { s: s; horizontal-stretch: 1; }
+            FoldersCard { horizontal-stretch: 1; }
         }
     }
     Actions { }

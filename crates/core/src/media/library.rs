@@ -61,6 +61,51 @@ impl Entry {
     pub fn available(&self) -> bool {
         truthy(self.0.get("available"))
     }
+    /// The folders (1.3.4) it's in: the `folders` key's names, trimmed,
+    /// without blanks or repeats (case-insensitive).
+    pub fn folders(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for name in self.0.get("folders").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::trim) {
+            if !name.is_empty() && !out.iter().any(|f| f.eq_ignore_ascii_case(name)) {
+                out.push(name.to_string());
+            }
+        }
+        out
+    }
+}
+
+/// Every folder in use, sorted by name. A folder lasts while something is in it.
+pub fn all_folders(entries: &[Entry]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in entries.iter().flat_map(Entry::folders) {
+        if !out.iter().any(|f| f.eq_ignore_ascii_case(&name)) {
+            out.push(name);
+        }
+    }
+    out.sort_by_key(|f| f.to_lowercase());
+    out
+}
+
+/// Puts entry `id` in folder `name` (`on`) or takes it out. An existing
+/// folder's spelling wins over `name`'s. The changed entry back.
+pub fn set_folder(entries: &mut [Entry], id: &str, name: &str, on: bool) -> Result<Entry> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(Error::msg("Type a name for the folder"));
+    }
+    let name = all_folders(entries).into_iter().find(|f| f.eq_ignore_ascii_case(name)).unwrap_or_else(|| name.to_string());
+    let entry = entries.iter_mut().find(|e| e.id() == id).ok_or_else(|| Error::msg("That item is no longer in the library"))?;
+    let mut list = entry.folders();
+    list.retain(|f| !f.eq_ignore_ascii_case(&name));
+    if on {
+        list.push(name);
+    }
+    if list.is_empty() {
+        entry.0.remove("folders");
+    } else {
+        entry.0.insert("folders".into(), Value::from(list));
+    }
+    Ok(entry.clone())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -133,6 +178,10 @@ pub fn normalize(mut entry: Map<String, Value>) -> Entry {
             _ => Value::Null,
         };
         media.insert(slot.into(), kept);
+    }
+    // 1.3.4's icon: kept only when set, so other entries save as 1.2.2 wrote them.
+    if let Some(Value::Object(m)) = old.get("icon").filter(|v| is(v.get("path"), Value::is_string)) {
+        media.insert("icon".into(), Value::Object(m.clone()));
     }
     entry.insert("media".into(), Value::Object(media));
     if !is(entry.get("meta"), Value::is_object) {
@@ -539,6 +588,31 @@ mod tests {
         assert_eq!(ids.iter().collect::<HashSet<_>>().len(), 4);
         let saved = on_disk(&file);
         assert_eq!(saved.as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap()).collect::<Vec<_>>(), ids);
+    }
+
+    #[test]
+    fn folders_are_added_merged_by_case_and_removed() {
+        let mut list = vec![plain("A"), entry("B", json!({ "id": ID_B, "folders": [" Co-op ", "", "co-op", 3] }))];
+        assert_eq!(list[1].folders(), vec!["Co-op"]);
+        assert_eq!(all_folders(&list), vec!["Co-op"]);
+        // An existing folder's spelling wins.
+        assert_eq!(set_folder(&mut list, ID_A, "CO-OP", true).unwrap().folders(), vec!["Co-op"]);
+        set_folder(&mut list, ID_A, "favorites", true).unwrap();
+        assert_eq!(all_folders(&list), vec!["Co-op", "favorites"]);
+        // The last one out: no key left behind, so the file stays as 1.2.2 wrote it.
+        set_folder(&mut list, ID_A, "co-op", false).unwrap();
+        set_folder(&mut list, ID_A, "Favorites", false).unwrap();
+        assert!(list[0].0.get("folders").is_none());
+        assert!(set_folder(&mut list, ID_A, "  ", true).is_err());
+        assert!(set_folder(&mut list, "nope", "x", true).is_err());
+    }
+
+    #[test]
+    fn normalize_keeps_an_icon_only_when_set() {
+        let with = |media: Value| normalize(json!({ "id": ID_A, "media": media }).as_object().unwrap().clone());
+        assert_eq!(with(json!({ "icon": { "path": "icon.png", "source": "user" } })).0["media"]["icon"]["path"], "icon.png");
+        assert!(with(json!({ "icon": null })).0["media"].get("icon").is_none());
+        assert!(with(json!({})).0["media"].get("icon").is_none());
     }
 
     #[test]
