@@ -6,6 +6,7 @@
 //!
 //! Screen rects and points are `f64`, as they were JS numbers: every sum and
 //! rounding then comes out as it did there.
+pub mod app_sets;
 pub mod autohide;
 pub mod cells;
 pub mod fullscreen;

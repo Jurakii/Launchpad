@@ -1,5 +1,6 @@
-// The organizer's two dialogs in the main window (renderer.js's layouts
-// and scenes modals in 1.2). Rust side: src/ui/organizer/dialogs.rs.
+// The organizer's dialogs in the main window (renderer.js's layouts and
+// scenes modals in 1.2, and 1.3.4's app sets). Rust side:
+// src/ui/organizer/dialogs.rs and set_editor.rs.
 import { Theme } from "theme.slint";
 import { LpButton, SwitchRow, Caption, Field, Overlay, Heading } from "modals-widgets.slint";
 import { ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
@@ -7,6 +8,8 @@ import { ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
 export struct LayoutCell { id: string, name: string, x: int, y: int, w: int, h: int, selected: bool }
 export struct LayoutRow { id: string, name: string, tags: string, hidden: bool, selected: bool, sep-before: bool, cols: int, rows: int, zones: [LayoutCell] }
 export struct SceneRow { id: string, name: string, meta: string }
+// One app of the set being edited: its name and its zone (index into as-zones).
+export struct SetAppRow { name: string, zone: int }
 
 export global OrganizerState {
     // ---------- Window layouts ----------
@@ -54,7 +57,30 @@ export global OrganizerState {
     callback sc-save();
     callback sc-close();
 
-    out property <bool> any-open: lay-open || sc-open;
+    // ---------- App sets ----------
+    in property <bool> as-open;
+    in property <[string]> as-names;
+    in-out property <int> as-current: -1;
+    in-out property <string> as-name;
+    // "No layout" first, then every layout.
+    in property <[string]> as-layouts;
+    in-out property <int> as-layout;
+    in property <[string]> as-zones;
+    in property <[SetAppRow]> as-rows;
+    // "Add an app…" first, then the grid's apps.
+    in property <[string]> as-addable;
+    callback as-pick(int);
+    callback as-new();
+    callback as-delete();
+    callback as-rename(string);
+    callback as-layout-picked(int);
+    callback as-zone(int, int);
+    callback as-remove(int);
+    callback as-add(int);
+    callback as-launch();
+    callback as-close();
+
+    out property <bool> any-open: lay-open || sc-open || as-open;
 }
 
 // A layout's zones in a box, as the panel draws them.
@@ -330,10 +356,109 @@ component ScenesModal inherits FocusScope {
     }
 }
 
+component AppSetsModal inherits FocusScope {
+    key-pressed(e) => {
+        if e.text == Key.Escape {
+            OrganizerState.as-close();
+            return accept;
+        }
+        reject
+    }
+    init => { self.focus(); }
+
+    Overlay {
+        card-width: 600px;
+        backdrop-clicked => { OrganizerState.as-close(); }
+        VerticalLayout {
+            spacing: 12px;
+            Heading { text: "App sets"; }
+            Text {
+                text: "Apps from your grid that open together with one click, each in its own zone of a layout on your main display. Launch a set from the scenes button on the organizer panel.";
+                font-size: 12px;
+                color: Theme.muted;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                if OrganizerState.as-names.length > 0: ComboBox {
+                    horizontal-stretch: 1;
+                    model: OrganizerState.as-names;
+                    current-index <=> OrganizerState.as-current;
+                    selected => { OrganizerState.as-pick(self.current-index); }
+                }
+                if OrganizerState.as-names.length == 0: Text {
+                    horizontal-stretch: 1;
+                    text: "No app sets yet.";
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                }
+                LpButton { text: "New set"; clicked => { OrganizerState.as-new(); } }
+                if OrganizerState.as-current >= 0: LpButton { text: "Delete"; danger: true; clicked => { OrganizerState.as-delete(); } }
+            }
+            if OrganizerState.as-current >= 0: VerticalLayout {
+                spacing: 10px;
+                Caption { text: "Name"; }
+                LineEdit {
+                    text: OrganizerState.as-name;
+                    accepted => { OrganizerState.as-rename(self.text); }
+                    changed has-focus => { if !self.has-focus && self.text != OrganizerState.as-name { OrganizerState.as-rename(self.text); } }
+                }
+                Caption { text: "Layout"; }
+                ComboBox {
+                    model: OrganizerState.as-layouts;
+                    current-index <=> OrganizerState.as-layout;
+                    selected => { OrganizerState.as-layout-picked(self.current-index); }
+                }
+                Caption { text: OrganizerState.as-layout > 0 ? "Apps, and the zone each one goes in" : "Apps"; }
+                if OrganizerState.as-rows.length == 0: Text {
+                    text: "No apps yet. Add some from your grid below.";
+                    font-size: 13px;
+                    color: Theme.muted;
+                }
+                ScrollView {
+                    height: min(rows.preferred-height, 260px);
+                    content-height: rows.preferred-height;
+                    rows := VerticalLayout {
+                        spacing: 6px;
+                        for r[i] in OrganizerState.as-rows: HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: r.name; color: Theme.text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                            if OrganizerState.as-layout > 0: ComboBox {
+                                width: 180px;
+                                model: OrganizerState.as-zones;
+                                current-index: r.zone;
+                                selected => { OrganizerState.as-zone(i, self.current-index); }
+                            }
+                            LpButton { text: "Remove"; small: true; clicked => { OrganizerState.as-remove(i); } }
+                        }
+                    }
+                }
+                ComboBox {
+                    model: OrganizerState.as-addable;
+                    current-index: 0;
+                    selected => {
+                        if self.current-index > 0 { OrganizerState.as-add(self.current-index); }
+                        self.current-index = 0;
+                        // Setting the index alone leaves the picked name showing.
+                        self.current-value = OrganizerState.as-addable[0];
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                if OrganizerState.as-current >= 0 && OrganizerState.as-rows.length > 0: LpButton { text: "Launch"; primary: true; clicked => { OrganizerState.as-launch(); } }
+                Rectangle { horizontal-stretch: 1; }
+                LpButton { text: "Close"; clicked => { OrganizerState.as-close(); } }
+            }
+        }
+    }
+}
+
 export component OrganizerDialogs inherits Rectangle {
     width: 100%;
     height: 100%;
     visible: OrganizerState.any-open;
     if OrganizerState.lay-open: LayoutsModal { }
     if OrganizerState.sc-open: ScenesModal { }
+    if OrganizerState.as-open: AppSetsModal { }
 }

@@ -214,6 +214,12 @@ pub fn library(data: &Data) -> Library {
 // For the editor's changes: unlike load(), a file that can't be read right
 // now fails instead of reading as empty, so saving one layout can never
 // wipe out the others.
+/// The file as it is now for a change to save back; fails rather than
+/// starting from defaults when it can't be read (so nothing is lost).
+pub fn load_for_update(dir: &Path) -> Result<Data> {
+    Ok(normalize(read(dir)?))
+}
+
 fn update(dir: &Path, change: impl FnOnce(&mut Data) -> Result<()>) -> Result<Data> {
     let mut data = normalize(read(dir)?);
     change(&mut data)?;

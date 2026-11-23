@@ -32,7 +32,7 @@ const MAX_WINDOWS: usize = 64;
 
 const NOTHING_OPEN: &str = "There are no app windows open to save. Open and arrange some first.";
 const ISLAND_NOTHING_OPEN: &str = "None of this island's apps has a window open. Open them, arrange them, then save.";
-const BUSY_MSG: &str = "A scene is already being arranged. Try again in a moment.";
+const BUSY_MSG: &str = "A scene or app set is already being arranged. Try again in a moment.";
 const GONE: &str = "That scene no longer exists.";
 const NO_ARRANGEMENT: &str = "This island has no saved arrangement yet. Arrange its apps, then use \"Save arrangement for this island\".";
 const ISLAND_GONE: &str = "That island no longer exists.";
@@ -101,11 +101,11 @@ pub fn describe(o: &Outcome) -> String {
     parts.join(" ")
 }
 
-/// Held while a scene is being arranged; a second one is turned away.
-struct Busy;
+/// Held while a scene (or an app set) is being arranged; a second one is turned away.
+pub(super) struct Busy;
 
 impl Busy {
-    fn take() -> Result<Busy, String> {
+    pub(super) fn take() -> Result<Busy, String> {
         if BUSY.swap(true, Ordering::SeqCst) {
             return Err(BUSY_MSG.into());
         }

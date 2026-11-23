@@ -1,0 +1,213 @@
+//! Settings → Window organizer → App sets…: the dialog that makes and
+//! edits app sets (organizer-dialogs.slint's AppSetsModal). Every change is
+//! saved as it's made, as in the Layouts dialog.
+use super::app_sets as runner;
+use crate::ui::{modals, App, MainWindow, OrganizerState, SetAppRow};
+use launchpad_core::ids::new_uuid;
+use launchpad_core::organizer::app_sets::{self, AppSet, Slot};
+use launchpad_core::organizer::layouts as core_layouts;
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+#[derive(Default)]
+struct State {
+    open: bool,
+    /// The set shown.
+    current: Option<String>,
+    // What each list's index stands for, as last pushed.
+    set_ids: Vec<String>,
+    layout_ids: Vec<Option<String>>,
+    zone_ids: Vec<String>,
+    addable: Vec<String>,
+}
+
+thread_local! {
+    static S: RefCell<State> = RefCell::default();
+}
+
+fn st<R>(f: impl FnOnce(&mut State) -> R) -> R {
+    S.with_borrow_mut(f)
+}
+
+fn strings(v: Vec<String>) -> ModelRc<SharedString> {
+    ModelRc::new(VecModel::from(v.into_iter().map(SharedString::from).collect::<Vec<_>>()))
+}
+
+pub fn open(app: &Rc<App>) {
+    st(|s| {
+        s.open = true;
+        if s.current.is_none() {
+            s.current = app_sets::load(&app.data_dir).first().map(|x| x.id.clone());
+        }
+    });
+    app.show(true);
+    push(app);
+}
+
+/// Everything the dialog shows, from layouts.json and the grid.
+pub fn push(app: &App) {
+    let Some(w) = app.window.borrow().as_ref().map(MainWindow::clone_strong) else { return };
+    let g = w.global::<OrganizerState>();
+    let open = st(|s| s.open);
+    g.set_as_open(open);
+    if !open {
+        return;
+    }
+    let data = core_layouts::load(&app.data_dir);
+    let sets = app_sets::read(&data);
+    let current = st(|s| s.current.clone()).and_then(|id| sets.iter().find(|x| x.id == id).cloned()).or_else(|| sets.first().cloned());
+    let layouts = core_layouts::visible(&data);
+    let layout = current.as_ref().and_then(|c| layouts.iter().find(|l| Some(&l.id) == c.layout.as_ref()));
+    let zones: Vec<(String, String)> = layout.map_or(vec![], |l| l.zones.iter().enumerate().map(|(i, z)| (z.id.clone(), if z.name.is_empty() { format!("Zone {}", i + 1) } else { z.name.clone() })).collect());
+    let apps = app.apps.borrow();
+    let name_of = |item: &str| apps.iter().find(|e| e.str("id") == Some(item)).and_then(|e| e.str("name")).unwrap_or("(removed from the grid)").to_owned();
+    let addable: Vec<(String, String)> = apps.iter().filter(|e| e.str("kind") == Some("app")).map(|e| (e.str("id").unwrap_or("").to_owned(), e.str("name").unwrap_or("").to_owned())).collect();
+
+    g.set_as_names(strings(sets.iter().map(|x| x.name.clone()).collect()));
+    g.set_as_current(current.as_ref().and_then(|c| sets.iter().position(|x| x.id == c.id)).map_or(-1, |i| i as i32));
+    g.set_as_name(current.as_ref().map_or(String::new(), |c| c.name.clone()).into());
+    g.set_as_layouts(strings(std::iter::once("No layout (just open them)".to_owned()).chain(layouts.iter().map(|l| l.name.clone())).collect()));
+    g.set_as_layout(layout.and_then(|l| layouts.iter().position(|x| x.id == l.id)).map_or(0, |i| i as i32 + 1));
+    g.set_as_zones(strings(zones.iter().map(|z| z.1.clone()).collect()));
+    let rows: Vec<SetAppRow> = current
+        .as_ref()
+        .map_or(vec![], |c| c.slots.iter().map(|s| SetAppRow { name: name_of(&s.item).into(), zone: s.zone.as_ref().and_then(|z| zones.iter().position(|x| &x.0 == z)).map_or(-1, |i| i as i32) }).collect());
+    g.set_as_rows(ModelRc::new(VecModel::from(rows)));
+    g.set_as_addable(strings(std::iter::once("Add an app from your grid…".to_owned()).chain(addable.iter().map(|a| a.1.clone())).collect()));
+    st(|s| {
+        s.current = current.map(|c| c.id);
+        s.set_ids = sets.into_iter().map(|x| x.id).collect();
+        s.layout_ids = std::iter::once(None).chain(layouts.iter().map(|l| Some(l.id.clone()))).collect();
+        s.zone_ids = zones.into_iter().map(|z| z.0).collect();
+        s.addable = addable.into_iter().map(|a| a.0).collect();
+    });
+}
+
+/// Changes the set shown and saves it.
+fn edit(app: &Rc<App>, f: impl FnOnce(&mut AppSet, &State)) {
+    let Some(id) = st(|s| s.current.clone()) else { return };
+    let Some(mut set) = app_sets::load(&app.data_dir).into_iter().find(|x| x.id == id) else { return push(app) };
+    st(|s| f(&mut set, s));
+    if let Err(e) = app_sets::save(&app.data_dir, &set) {
+        modals::alert(app, &e.to_string());
+    }
+    push(app);
+}
+
+fn new_set(app: &Rc<App>) {
+    let n = app_sets::load(&app.data_dir).len() + 1;
+    let set = AppSet { id: new_uuid(), name: format!("App set {n}"), layout: None, slots: vec![] };
+    match app_sets::save(&app.data_dir, &set) {
+        Ok(_) => st(|s| s.current = Some(set.id)),
+        Err(e) => modals::alert(app, &e.to_string()),
+    }
+    push(app);
+}
+
+fn delete(app: &Rc<App>) {
+    let Some(id) = st(|s| s.current.clone()) else { return };
+    let Some(name) = app_sets::load(&app.data_dir).into_iter().find(|x| x.id == id).map(|x| x.name) else { return };
+    modals::confirm(app, &format!("Delete the app set \"{name}\"? Its apps stay on your grid."), "Delete", true, move |app| {
+        if let Err(e) = app_sets::remove(&app.data_dir, &id) {
+            modals::alert(app, &e.to_string());
+        }
+        st(|s| s.current = None);
+        push(app);
+    });
+}
+
+/// A new layout: zones the apps had that it also has stay, the rest get its free zones in order.
+fn set_layout(set: &mut AppSet, layout: Option<String>, zones: &[String]) {
+    set.layout = layout;
+    for i in 0..set.slots.len() {
+        if !set.slots[i].zone.as_ref().is_some_and(|z| zones.contains(z)) {
+            set.slots[i].zone = None;
+            set.slots[i].zone = app_sets::free_zone(set, zones);
+        }
+    }
+}
+
+fn launch(app: &Rc<App>) {
+    let Some(id) = st(|s| s.current.clone()) else { return };
+    // Out of the way of the windows being placed; the result comes as a notification.
+    app.hide();
+    runner::launch(app, &id, |app, msg| app.notify("App set", &msg));
+}
+
+pub fn bind(w: &MainWindow) {
+    let g = w.global::<OrganizerState>();
+    g.on_as_pick(|i| {
+        crate::ui::later(move |app| {
+            st(|s| s.current = s.set_ids.get(i as usize).cloned());
+            push(app);
+        })
+    });
+    g.on_as_new(|| crate::ui::later(new_set));
+    g.on_as_delete(|| crate::ui::later(delete));
+    g.on_as_rename(|t| {
+        let t = t.to_string();
+        crate::ui::later(move |app| edit(app, |set, _| set.name = t));
+    });
+    g.on_as_layout_picked(|i| {
+        crate::ui::later(move |app| {
+            let layout = st(|s| s.layout_ids.get(i as usize).cloned().flatten());
+            let data = core_layouts::load(&app.data_dir);
+            let zones: Vec<String> = layout.as_ref().and_then(|id| data.layouts.iter().find(|l| &l.id == id)).map_or(vec![], |l| l.zones.iter().map(|z| z.id.clone()).collect());
+            edit(app, |set, _| set_layout(set, layout, &zones));
+        })
+    });
+    g.on_as_zone(|row, zi| {
+        crate::ui::later(move |app| {
+            edit(app, |set, s| {
+                if let (Some(slot), Some(z)) = (set.slots.get_mut(row as usize), s.zone_ids.get(zi as usize)) {
+                    slot.zone = Some(z.clone());
+                }
+            })
+        })
+    });
+    g.on_as_remove(|row| {
+        crate::ui::later(move |app| {
+            edit(app, |set, _| {
+                if (row as usize) < set.slots.len() {
+                    set.slots.remove(row as usize);
+                }
+            })
+        })
+    });
+    g.on_as_add(|i| {
+        crate::ui::later(move |app| {
+            edit(app, |set, s| {
+                // The list starts with its "Add an app…" prompt.
+                if let Some(item) = s.addable.get((i as usize).wrapping_sub(1)) {
+                    let zone = app_sets::free_zone(set, &s.zone_ids);
+                    set.slots.push(Slot { item: item.clone(), zone });
+                }
+            })
+        })
+    });
+    g.on_as_launch(|| crate::ui::later(launch));
+    g.on_as_close(|| {
+        crate::ui::later(|app| {
+            st(|s| s.open = false);
+            push(app);
+        })
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_layout_keeps_zones_it_has_and_fills_the_rest_in_order() {
+        let mut set = AppSet {
+            slots: vec![Slot { item: "a".into(), zone: Some("right".into()) }, Slot { item: "b".into(), zone: Some("gone".into()) }, Slot { item: "c".into(), zone: None }],
+            ..Default::default()
+        };
+        let zones: Vec<String> = ["left", "center", "right"].map(String::from).to_vec();
+        set_layout(&mut set, Some("thirds".into()), &zones);
+        let got: Vec<Option<&str>> = set.slots.iter().map(|s| s.zone.as_deref()).collect();
+        assert_eq!(got, [Some("right"), Some("left"), Some("center")]);
+    }
+}

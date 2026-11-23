@@ -10,12 +10,14 @@
 //! (`to_dip`). State lives in a thread-local, like the other
 //! parts; the windows exist only while needed (panels while the organizer
 //! is on, the rest while shown).
+pub mod app_sets;
 pub mod dialogs;
 pub mod drag;
 pub mod grid;
 pub mod menus;
 pub mod panel;
 pub mod scenes;
+pub mod set_editor;
 
 use super::{post, with, App};
 use crate::win::display::{self, Monitor};

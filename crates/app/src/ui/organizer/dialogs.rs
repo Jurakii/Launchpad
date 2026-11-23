@@ -341,6 +341,7 @@ fn scene_result(app: &Rc<App>, r: Result<(), String>) {
 pub fn refresh(app: &App) {
     push(app);
     push_scenes(app);
+    super::set_editor::push(app);
 }
 
 /// A new window (the old one was dropped on hide) gets the typed fields too.
@@ -358,6 +359,7 @@ fn fill_texts(app: &App) {
 // a dialog or rebuild models waits for `later`.
 pub fn bind(_app: &Rc<App>, w: &MainWindow) {
     super::later(|app| fill_texts(app));
+    super::set_editor::bind(w);
     let g = w.global::<OrganizerState>();
     g.on_lay_select(move |id| {
         let id = id.to_string();

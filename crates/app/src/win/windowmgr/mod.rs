@@ -310,6 +310,19 @@ pub fn focus(v: i64) -> std::result::Result<bool, Fail> {
     }
 }
 
+/// Asks the window to close, as its close box does: the app may ask to save
+/// first, or refuse. Doesn't wait.
+pub fn close(v: i64) {
+    unsafe {
+        let _ = PostMessageW(Some(hwnd(v)), WM_CLOSE, windows::Win32::Foundation::WPARAM(0), LPARAM(0));
+    }
+}
+
+/// Whether the window still exists.
+pub fn exists(v: i64) -> bool {
+    is_window(hwnd(v))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WindowMonitor {
     pub bounds: RECT,

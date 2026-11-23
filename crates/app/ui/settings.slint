@@ -61,6 +61,8 @@ export global SettingsState {
     in property <bool> disable-hotkey-in-apps;
     in property <bool> organizer;
     in-out property <int> organizer-panel;
+    // 0 close and reopen (default), 1 use the open windows.
+    in-out property <int> app-set-reuse;
     in property <bool> snap-on-drag;
     in property <bool> google-favicon;
     in property <bool> notify-updates;
@@ -765,6 +767,31 @@ export component SettingsView inherits Rectangle {
                                         enabled: SettingsState.organizer;
                                         checked: SettingsState.snap-on-drag;
                                         toggled(v) => { SettingsState.toggle("organizerSnapOnDrag", v); }
+                                    }
+                                }
+                                if SettingsState.hits[36]: ItemBox {
+                                    i: 36;
+                                    ControlRow {
+                                        text: SettingsState.labels[36];
+                                        enabled: SettingsState.organizer;
+                                        LpButton {
+                                            text: "Edit App Sets…";
+                                            enabled: SettingsState.organizer;
+                                            clicked => { SettingsState.action("app-sets"); }
+                                        }
+                                    }
+                                }
+                                if SettingsState.hits[37]: ItemBox {
+                                    i: 37;
+                                    ControlRow {
+                                        text: SettingsState.labels[37];
+                                        enabled: SettingsState.organizer;
+                                        Select {
+                                            enabled: SettingsState.organizer;
+                                            model: ["Close and reopen them", "Use the open windows"];
+                                            current-index <=> SettingsState.app-set-reuse;
+                                            selected => { SettingsState.select("appSetLaunch", self.current-index); }
+                                        }
                                     }
                                 }
                             }

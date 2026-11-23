@@ -24,7 +24,7 @@ const LAYOUT_HEIGHT: f64 = 180.0;
 /// The card's transparent margin each side, for its shadow (organizer-windows.slint).
 const MARGIN: f64 = 8.0;
 const PICKER_EMPTY: &str = "No windows to move. Open an app, then try again.";
-const SCENES_EMPTY: &str = "No scenes yet. Arrange your windows, then save them here.";
+const SCENES_EMPTY: &str = "No app sets or scenes yet. Arrange your windows, then save them here.";
 
 pub enum PickFor {
     Zone { layout: String, zone: String },
@@ -129,9 +129,17 @@ pub fn open_scenes(app: &Rc<App>, monitor: u32, right: f32) {
     drop_menu();
     let Some(m) = panel::monitor_of(monitor) else { return };
     let scenes = core_layouts::load(&app.data_dir).scenes;
-    let rows: Vec<MenuRow> = scenes
-        .iter()
-        .map(|s| {
+    // App sets first (one click launches one), then scenes.
+    let sets = super::app_sets::list(app).into_iter().map(|s| MenuRow {
+        id: format!("set:{}", s.id).into(),
+        title: s.name.as_str().into(),
+        meta: format!("{} app{}", s.slots.len(), if s.slots.len() == 1 { "" } else { "s" }).into(),
+        tag: "app set".into(),
+        icon: Image::default(),
+        has_icon: false,
+    });
+    let rows: Vec<MenuRow> = sets
+        .chain(scenes.iter().map(|s| {
             let n = s.windows.len();
             MenuRow {
                 id: s.id.as_str().into(),
@@ -141,7 +149,7 @@ pub fn open_scenes(app: &Rc<App>, monitor: u32, right: f32) {
                 icon: Image::default(),
                 has_icon: false,
             }
-        })
+        }))
         .collect();
     let x = m.bounds.left + (right as f64 * m.scale).round() as i32;
     if let Err(e) = show(app, monitor, Anchor::Right(x), SCENES_WIDTH, "", rows, SCENES_EMPTY, true, None, previous, What::Scenes) {
@@ -303,6 +311,12 @@ fn pick(app: &Rc<App>, id: &str) {
         What::Layout { .. } => {
             ms(|slot| *slot = Some(m));
             return;
+        }
+        What::Scenes if id.starts_with("set:") => {
+            let _ = m.win.hide();
+            let monitor = m.monitor;
+            panel::show_message(monitor, "Opening the app set…");
+            super::app_sets::launch(app, &id["set:".len()..], move |_, msg| panel::show_message(monitor, &msg));
         }
         What::Scenes => {
             // Back to the user's window first, as 1.2 did, then the scene.

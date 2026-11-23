@@ -36,7 +36,7 @@ const SECTIONS: [(&str, &str, &str); 8] = [
 /// Every setting: (section, label, hint, the rest of its text that search
 /// matches: button labels and options, as 1.2's `textContent` held them).
 /// The index is the item's number in settings.slint.
-const ITEMS: [(usize, &str, &str, &str); 36] = [
+const ITEMS: [(usize, &str, &str, &str); 38] = [
     (0, "Start with Windows", "", ""),
     (0, "Start fullscreen", "", ""),
     (0, "Minimize to tray on close", "Closing the window keeps Launchpad in the system tray. Use the tray icon's Quit to exit.", ""),
@@ -74,6 +74,8 @@ const ITEMS: [(usize, &str, &str, &str); 36] = [
     (5, "ScreenScraper developer login", "Leave empty to use the one Launchpad was built with. A developer id comes from ScreenScraper's forum.", "developer id password"),
     (0, "Show the edit button when hovering over an app", "The pencil in the corner of an app. Right-click an app to edit it either way.", ""),
     (6, "Data folder", "Where your apps, settings and the files you drag in are saved. Changing it copies them to the new folder and restarts Launchpad.", "Default Next to Launchpad.exe Custom folder storage location portable"),
+    (4, "App sets", "Apps from your grid that open together with one click, each in a zone of a layout. Launch them from the scenes button on the panel.", "Edit App Sets…"),
+    (4, "When an app set's apps are already open", "Close and reopen: their windows close (an app may ask you to save first) and the apps start fresh in place. Use the open windows: windows already open move into place, and only apps that aren't running are started.", "Close and reopen them Use the open windows relaunch reuse"),
 ];
 
 /// Settings → Appearance → Interface size, as settings.json's `uiScale`.
@@ -290,6 +292,7 @@ fn push(app: &App, w: &MainWindow) {
     g.set_grid_hotkey_label(ss(&format_accel(&org.grid_hotkey)));
     g.set_disable_hotkey_in_apps(truthy(s.get("disableHotkeyInApps")));
     g.set_organizer(org.enabled);
+    g.set_app_set_reuse(launchpad_core::organizer::app_sets::launch_mode_reuse(&s) as i32);
     g.set_organizer_panel(core_settings::PANEL_MODES.iter().position(|p| *p == org.panel).unwrap_or(0) as i32);
     g.set_snap_on_drag(org.snap_on_drag);
     g.set_google_favicon(icons::google_fallback(app));
@@ -559,6 +562,7 @@ fn select(app: &Rc<App>, key: &str, i: usize) {
             return;
         }
         "dataLocation" => return super::storage::change(app, i as i32),
+        "appSetLaunch" => save(app, json!({ "appSetLaunch": if i == 1 { "reuse" } else { "relaunch" } })),
         "organizerPanel" => {
             if let Some(mode) = core_settings::PANEL_MODES.get(i) {
                 save(app, json!({ "organizerPanel": mode }));
@@ -637,6 +641,7 @@ fn action(app: &Rc<App>, key: &str) {
         "restore-defaults" => defaults(app, false),
         "repair-defaults" => defaults(app, true),
         "export" => export(app, false),
+        "app-sets" => super::organizer::set_editor::open(app),
         "import" => confirm(app, "Importing will replace everything currently in Launchpad with this backup. Continue?", "OK", false, |_| {
             super::later(import)
         }),
