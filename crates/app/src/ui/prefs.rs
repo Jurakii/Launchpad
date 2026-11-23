@@ -62,6 +62,7 @@ pub fn apply_theme(app: &App, t: &Theme<'_>) {
     t.set_topbar_style(app.pref("launchpad-topbar-style").unwrap_or("solid".into()).into());
     t.set_hide_add_buttons(app.pref("launchpad-hide-add-buttons").as_deref() == Some("1"));
     t.set_hide_app_names(app.pref("launchpad-hide-app-names").as_deref() == Some("1"));
+    t.set_hide_edit_button(app.pref("launchpad-hide-edit-button").as_deref() == Some("1"));
 }
 
 /// "#rgb" / "#rrggbb", as an <input type=color> or the accent pref holds it.

@@ -19,6 +19,7 @@ pub mod organizer;
 pub mod prefs;
 pub mod settings;
 pub mod shell;
+pub mod storage;
 pub mod taskbar;
 pub mod tray;
 
@@ -92,12 +93,22 @@ pub fn run(args: &[String]) -> Result<i32> {
     std::env::set_var("SLINT_NO_MUDA", "1");
     win::cloak::install();
     let user_dir = instance::user_data_dir(args);
-    let data_dir = instance::data_dir(user_dir.as_deref());
     // Settings → Interface size. Slint's override replaces the display's own
     // scale, so it's multiplied in here. shortcut: the primary display's
     // scale for every window; a second display at another scale gets this one.
-    if let Some(ui) = core_settings::load(&data_dir).get("uiScale").and_then(serde_json::Value::as_f64).filter(|v| (1.0..=2.0).contains(v) && *v != 1.0) {
-        std::env::set_var("SLINT_SCALE_FACTOR", (ui * win::display::primary_scale()).to_string());
+    // Read before the backend starts: a storage prompt (below) fixes the scale
+    // for the run, so one that switches to a scaled setup applies it next run.
+    let set_scale = |dir: &std::path::Path| {
+        if let Some(ui) = core_settings::load(dir).get("uiScale").and_then(serde_json::Value::as_f64).filter(|v| (1.0..=2.0).contains(v) && *v != 1.0) {
+            std::env::set_var("SLINT_SCALE_FACTOR", (ui * win::display::primary_scale()).to_string());
+        }
+    };
+    let known_dir = match &user_dir {
+        Some(d) => Some(instance::data_dir(Some(d))),
+        None => storage_known_dir(),
+    };
+    if let Some(d) = &known_dir {
+        set_scale(d);
     }
     // The organizer's windows (made through shell::make) must never take
     // the foreground or get a taskbar button, from their very first show.
@@ -114,6 +125,14 @@ pub fn run(args: &[String]) -> Result<i32> {
         })
         .select()
         .map_err(|e| Error::msg(format!("Starting the UI: {e}")))?;
+    // The Data folder setting; may ask first (first run, folder unreachable).
+    let data_dir = match known_dir {
+        Some(d) => d,
+        None => match storage::startup_dir()? {
+            Some(d) => d,
+            None => return Ok(0),
+        },
+    };
     let key = instance::key(&data_dir);
     let Some(_lock) = instance::acquire(&key)? else {
         instance::show_first(&key);
@@ -127,7 +146,7 @@ pub fn run(args: &[String]) -> Result<i32> {
     // test copy (--user-data-dir) never touches it.
     let first_run = !prefs::file(&data_dir).exists();
     let prefs = prefs::load_or_migrate(&data_dir);
-    if first_run && user_dir.is_none() {
+    if first_run && user_dir.is_none() && launchpad_core::storage::same_dir(&data_dir, &instance::default_dir()) {
         let _ = autostart::migrate_from_electron();
     }
 
@@ -201,6 +220,19 @@ pub fn run(args: &[String]) -> Result<i32> {
         }
     }
     Ok(0)
+}
+
+/// The data folder when no prompt is needed: the Data folder setting points
+/// at a folder that's there (or 1.3.3's default folder has the data).
+fn storage_known_dir() -> Option<PathBuf> {
+    use launchpad_core::storage;
+    let def = instance::default_dir();
+    let dir = match storage::read(&instance::storage_pointer()) {
+        Some(l) => l.dir(&def, &instance::exe_dir()),
+        None if storage::has_data(&def) => def,
+        None => return None,
+    };
+    dir.is_dir().then_some(dir)
 }
 
 fn on_msg_event(ev: wtray::Event) {

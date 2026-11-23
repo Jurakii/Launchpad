@@ -28,6 +28,7 @@ pub mod items;
 pub mod layout;
 pub mod reset;
 pub mod settings;
+pub mod storage;
 pub mod store;
 pub mod taskbar;
 

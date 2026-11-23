@@ -2,6 +2,7 @@
 // window-picker.* in 1.2). Rust side: src/ui/organizer/{drag,grid,menus}.rs.
 // All rects arrive already worked out, in this window's logical pixels.
 import { Theme } from "theme.slint";
+import { PanelLayout } from "organizer-panel.slint";
 
 export struct OverlayZone { layout-id: string, zone-id: string, x: length, y: length, w: length, h: length }
 export struct OverlayLabel { layout-id: string, name: string, x: length, y: length, w: length }
@@ -200,9 +201,10 @@ export component GridPlacerWindow inherits Window {
 
 export struct MenuRow { id: string, title: string, meta: string, tag: string, icon: image, has-icon: bool }
 
-// A drop-down under a panel button: the window picker (rows are windows)
-// and the scenes menu (rows are scenes, plus Save and Manage). Takes the
-// keyboard; closes on Esc and when it loses the focus.
+// A drop-down under a panel button: the window picker (rows are windows),
+// the scenes menu (rows are scenes, plus Save and Manage) and a layout shown
+// big (its zones, to pick one). Takes the keyboard; closes on Esc and when
+// it loses the focus.
 export component MenuWindow inherits Window {
     title: "Launchpad organizer menu";
     no-frame: true;
@@ -216,16 +218,21 @@ export component MenuWindow inherits Window {
     in property <string> empty-text;
     // The scenes menu's two fixed entries.
     in property <bool> scenes;
+    // A layout's zones, big: a click picks one (zone-picked).
+    in property <bool> show-layout;
+    in property <PanelLayout> layout;
+    in property <length> layout-h: 180px;
     in-out property <int> current: -1;
     // Worked out from what's shown, not the layout: `if` rows are only made
     // when drawn, too late for sizing the window before it shows.
     property <length> list-h: min(360px, rows.length * 32px);
-    property <int> parts: (heading != "" ? 1 : 0) + 1 + (rows.length == 0 && empty-text != "" ? 1 : 0) + (scenes ? 3 : 0);
+    property <int> parts: (heading != "" ? 1 : 0) + 1 + (rows.length == 0 && empty-text != "" ? 1 : 0) + (scenes ? 3 : 0) + (show-layout ? 1 : 0);
     property <length> body-h: 12px + (parts - 1) * 2px + (heading != "" ? 26px : 0) + list-h
-        + (rows.length == 0 && empty-text != "" ? 40px : 0) + (scenes ? 61px : 0);
+        + (rows.length == 0 && empty-text != "" ? 40px : 0) + (scenes ? 61px : 0) + (show-layout ? layout-h : 0);
     out property <length> content-height: body-h + 16px;
 
     callback pick(string);
+    callback zone-picked(string);
     callback save;
     callback manage;
     callback dismiss;
@@ -262,6 +269,34 @@ export component MenuWindow inherits Window {
                 height: 26px;
                 vertical-alignment: center;
 
+            }
+            if root.show-layout: big := Rectangle {
+                height: root.layout-h;
+                border-radius: 6px;
+                background: Theme.text.with-alpha(0.06);
+                property <length> cw: (self.width - 8px - (root.layout.cols - 1) * 4px) / root.layout.cols;
+                property <length> ch: (self.height - 8px - (root.layout.rows - 1) * 4px) / root.layout.rows;
+                for z in root.layout.zones: Rectangle {
+                    x: 4px + z.x * (big.cw + 4px);
+                    y: 4px + z.y * (big.ch + 4px);
+                    width: z.w * big.cw + (z.w - 1) * 4px;
+                    height: z.h * big.ch + (z.h - 1) * 4px;
+                    border-radius: 4px;
+                    background: zt.has-hover ? Theme.accent : Theme.muted.mix(Theme.panel, 0.45);
+                    Text {
+                        width: parent.width - 8px;
+                        text: z.name;
+                        font-size: 12px;
+                        color: zt.has-hover ? #fff : Theme.text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    zt := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.zone-picked(z.id); }
+                    }
+                }
             }
             list := Flickable {
                 height: min(360px, root.rows.length * 32px);

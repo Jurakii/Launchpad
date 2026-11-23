@@ -526,22 +526,32 @@ fn clock_base() -> i64 {
 
 fn layouts_model() -> ModelRc<PanelLayout> {
     let layouts = org(|s| s.layouts.clone());
-    let rows: Vec<PanelLayout> = layouts
-        .iter()
-        .map(|l| PanelLayout {
-            id: l.id.as_str().into(),
-            name: l.name.as_str().into(),
-            cols: l.cols,
-            rows: l.rows,
-            zones: ModelRc::new(VecModel::from(
-                l.zones
-                    .iter()
-                    .map(|z| PanelZone { id: z.id.as_str().into(), name: z.name.as_str().into(), x: z.x, y: z.y, w: z.w, h: z.h })
-                    .collect::<Vec<_>>(),
-            )),
-        })
-        .collect();
-    ModelRc::new(VecModel::from(rows))
+    ModelRc::new(VecModel::from(layouts.iter().map(panel_layout).collect::<Vec<_>>()))
+}
+
+/// A layout as the panel's thumbnails (and the big one under it) draw it.
+pub fn panel_layout(l: &launchpad_core::organizer::zones::Layout) -> PanelLayout {
+    PanelLayout {
+        id: l.id.as_str().into(),
+        name: l.name.as_str().into(),
+        cols: l.cols,
+        rows: l.rows,
+        zones: ModelRc::new(VecModel::from(
+            l.zones
+                .iter()
+                .map(|z| PanelZone { id: z.id.as_str().into(), name: z.name.as_str().into(), x: z.x, y: z.y, w: z.w, h: z.h })
+                .collect::<Vec<_>>(),
+        )),
+    }
+}
+
+/// The display's work area width / height.
+pub fn aspect_of(id: u32) -> f64 {
+    with_panel(id, |p| {
+        let wa = rect(&p.monitor.work);
+        wa.width / wa.height.max(1.0)
+    })
+    .unwrap_or(16.0 / 9.0)
 }
 
 /// What the panels show, for all of them.
@@ -755,11 +765,10 @@ fn snap_from_panel(app: &Rc<App>, id: u32, layout_id: &str, zone_id: &str, x: f3
     let m = monitor_of(id).ok_or("Not a panel.")?;
     let (layouts, gap) = org(|s| (s.layouts.clone(), s.gap));
     let (layout, zone) = find_zone(&layouts, layout_id, zone_id).ok_or(super::LAYOUT_GONE)?;
-    // Always the picker, unless the grid is open: then its window was
-    // already chosen and the zone moves that one.
+    // The layout big, to pick a zone in (then a window for it), unless the
+    // grid is open: then its window was already chosen and the zone moves that one.
     let Some(target) = super::grid::target() else {
-        let heading = format!("Move a window to {}: {}", layout.name, if zone.name.is_empty() { &zone.id } else { &zone.name });
-        return menus::open_picker(app, id, anchor_x(id, x), menus::PickFor::Zone { layout: layout_id.into(), zone: zone_id.into() }, heading);
+        return menus::open_layout(app, id, anchor_x(id, x), layout);
     };
     windowmgr::place(target.hwnd, zone_rect(layout, zone, &m, gap), false).map_err(super::fail_message)?;
     super::grid::close(true);

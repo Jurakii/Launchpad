@@ -1,12 +1,14 @@
 //! The drop-downs under a panel (lib/window-picker.js, lib/scenes-menu.js
-//! in 1.2): the window picker, opened by a zone or the grid button when
-//! there's no window to move, and the scenes menu. Each takes the focus (so
+//! in 1.2): a layout shown big, opened by its thumbnail, whose zones open
+//! the window picker; the picker, also opened by the grid button when
+//! there's no window to move; and the scenes menu. Each takes the focus (so
 //! the keyboard works and a click elsewhere closes it); the window the user
 //! was in, if it's another app's, is remembered and gets the focus back on
 //! Esc or a pick. One menu at a time, existing only while open.
 use super::{find_zone, grid, panel, st as org};
 use crate::ui::shell::{self, Kind};
-use crate::ui::{App, MenuRow, MenuWindow, Theme};
+use crate::ui::{App, MenuRow, MenuWindow, PanelLayout, Theme};
+use launchpad_core::organizer::zones::Layout;
 use crate::win::windowmgr::{self, events::Foreground, events::Kind as WinKind};
 use launchpad_core::organizer::layouts as core_layouts;
 use launchpad_core::organizer::{picker, OpenWindow};
@@ -17,6 +19,8 @@ use windows::Win32::Foundation::HWND;
 
 const PICKER_WIDTH: f64 = 320.0; // DIP
 const SCENES_WIDTH: f64 = 280.0;
+/// The big layout's height; its width follows the display's shape.
+const LAYOUT_HEIGHT: f64 = 180.0;
 /// The card's transparent margin each side, for its shadow (organizer-windows.slint).
 const MARGIN: f64 = 8.0;
 const PICKER_EMPTY: &str = "No windows to move. Open an app, then try again.";
@@ -30,6 +34,8 @@ pub enum PickFor {
 enum What {
     Picker { key: String, action: PickFor, entries: Vec<OpenWindow> },
     Scenes,
+    /// `x`: where it was opened (screen px), for the picker its zones open.
+    Layout { id: String, x: i32 },
 }
 
 struct Menu {
@@ -105,7 +111,7 @@ pub fn open_picker(app: &Rc<App>, monitor: u32, x: i32, action: PickFor, heading
         })
         .collect();
     let exes: Vec<String> = entries.iter().map(|e| e.exe.clone()).collect();
-    let seq = show(app, monitor, Anchor::Left(x), PICKER_WIDTH, &heading, rows, PICKER_EMPTY, false, previous, What::Picker { key, action, entries })?;
+    let seq = show(app, monitor, Anchor::Left(x), PICKER_WIDTH, &heading, rows, PICKER_EMPTY, false, None, previous, What::Picker { key, action, entries })?;
     fetch_icons(seq, exes);
     Ok(())
 }
@@ -138,9 +144,26 @@ pub fn open_scenes(app: &Rc<App>, monitor: u32, right: f32) {
         })
         .collect();
     let x = m.bounds.left + (right as f64 * m.scale).round() as i32;
-    if let Err(e) = show(app, monitor, Anchor::Right(x), SCENES_WIDTH, "", rows, SCENES_EMPTY, true, previous, What::Scenes) {
+    if let Err(e) = show(app, monitor, Anchor::Right(x), SCENES_WIDTH, "", rows, SCENES_EMPTY, true, None, previous, What::Scenes) {
         panel::show_message(monitor, &e);
     }
+}
+
+/// Opens `layout` big under its thumbnail (`x`: screen px, the thumbnail's
+/// left edge). Again for the same layout on the same panel closes it.
+pub fn open_layout(app: &Rc<App>, monitor: u32, x: i32, layout: &Layout) -> Result<(), String> {
+    if ms(|m| m.as_ref().is_some_and(|m| m.monitor == monitor && matches!(&m.what, What::Layout { id, .. } if *id == layout.id))) {
+        close(true);
+        return Ok(());
+    }
+    let previous = current_app();
+    grid::close(false);
+    drop_menu();
+    // Padding 6 each side (organizer-windows.slint), the rest the display's shape.
+    let width = (LAYOUT_HEIGHT * panel::aspect_of(monitor)).min(560.0) + 12.0;
+    let big = Some(panel::panel_layout(layout));
+    show(app, monitor, Anchor::Left(x), width, &layout.name, Vec::new(), "", false, big, previous, What::Layout { id: layout.id.clone(), x })?;
+    Ok(())
 }
 
 enum Anchor {
@@ -165,6 +188,7 @@ fn show(
     rows: Vec<MenuRow>,
     empty: &str,
     scenes: bool,
+    layout: Option<PanelLayout>,
     previous: Option<Foreground>,
     what: What,
 ) -> Result<u32, String> {
@@ -176,6 +200,11 @@ fn show(
     win.set_rows(ModelRc::new(VecModel::from(rows)));
     win.set_empty_text(empty.into());
     win.set_scenes(scenes);
+    win.set_show_layout(layout.is_some());
+    if let Some(l) = layout {
+        win.set_layout(l);
+        win.set_layout_h(LAYOUT_HEIGHT as f32);
+    }
     // The scenes menu starts on its first row; the picker on none, so Enter
     // can't move a window the user didn't pick.
     win.set_current(if scenes && has_rows { 0 } else { -1 });
@@ -249,6 +278,10 @@ fn wire(win: &MenuWindow) {
         let id = id.to_string();
         super::later(move |app| pick(app, &id));
     });
+    win.on_zone_picked(|zone| {
+        let zone = zone.to_string();
+        super::later(move |app| zone_picked(app, &zone));
+    });
     win.on_save(|| super::later(save));
     win.on_manage(|| {
         super::later(|app| {
@@ -266,6 +299,11 @@ fn wire(win: &MenuWindow) {
 fn pick(app: &Rc<App>, id: &str) {
     let Some(m) = ms(Option::take) else { return };
     match &m.what {
+        // No rows: its zones go through zone_picked.
+        What::Layout { .. } => {
+            ms(|slot| *slot = Some(m));
+            return;
+        }
         What::Scenes => {
             // Back to the user's window first, as 1.2 did, then the scene.
             if let Some(p) = &m.previous {
@@ -314,6 +352,28 @@ fn pick(app: &Rc<App>, id: &str) {
         }
     }
     panel::push_content(app);
+}
+
+/// A zone in the big layout: the picker for it, in the layout's place.
+fn zone_picked(app: &Rc<App>, zone_id: &str) {
+    let Some((monitor, id, x)) = ms(|m| match m.as_ref() {
+        Some(Menu { monitor, what: What::Layout { id, x }, .. }) => Some((*monitor, id.clone(), *x)),
+        _ => None,
+    }) else {
+        return;
+    };
+    let layouts = org(|s| s.layouts.clone());
+    let result = match find_zone(&layouts, &id, zone_id) {
+        Some((l, z)) => {
+            let heading = format!("Move a window to {}: {}", l.name, if z.name.is_empty() { &z.id } else { &z.name });
+            open_picker(app, monitor, x, PickFor::Zone { layout: id.clone(), zone: zone_id.into() }, heading)
+        }
+        None => Err(super::LAYOUT_GONE.into()),
+    };
+    if let Err(e) = result {
+        close(true);
+        panel::show_message(monitor, &e);
+    }
 }
 
 fn save(app: &Rc<App>) {

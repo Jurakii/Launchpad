@@ -113,7 +113,10 @@ export global MediaState {
     in property <[string]> platform-options;
     in property <[string]> group-options;
 
-    callback report(string, length, length, length, length);
+    // id, x, y, w, h, and the screen the element was made on: one of a
+    // screen being replaced still reports once before it's gone, and Rust
+    // drops that.
+    callback report(string, length, length, length, length, string);
     callback click(string);
     callback set-focus(string);
     // A key the focused element didn't use: true if Rust did something with it.
@@ -136,15 +139,20 @@ export component Nav inherits Rectangle {
     in property <length> ring: 3px;
     out property <bool> focused: nav-id != "" && MediaState.focus == nav-id;
     property <int> epoch: MediaState.epoch;
+    // The screen this was made on (see MediaState.report).
+    property <string> born;
     callback own-click();
     function report() {
         if root.enabled {
-            MediaState.report(root.nav-id, root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+            MediaState.report(root.nav-id, root.absolute-position.x, root.absolute-position.y, root.width, root.height, root.born);
         } else {
-            MediaState.report(root.nav-id, 0, 0, 0, 0);
+            MediaState.report(root.nav-id, 0, 0, 0, 0, root.born);
         }
     }
-    init => { root.report(); }
+    init => {
+        root.born = MediaState.screen;
+        root.report();
+    }
     changed absolute-position => { root.report(); }
     changed width => { root.report(); }
     changed height => { root.report(); }
@@ -184,6 +192,9 @@ export component MButton inherits Nav {
     in property <length> font-size: 16px;
     in property <string> font-family;
     in property <TextHorizontalAlignment> text-align: center;
+    // An SVG path on a 24-unit box, drawn font-size big instead of the text:
+    // a glyph like "+" sits off-centre by the font's own metrics.
+    in property <string> icon;
     accessible-role: button;
     accessible-label: text;
     border-radius: 8px;
@@ -193,10 +204,11 @@ export component MButton inherits Nav {
     min-height: 44px;
     min-width: l.preferred-width;
     l := HorizontalLayout {
-        padding-left: 18px;
-        padding-right: 18px;
+        // With an icon: room for it, drawn over the layout below.
+        padding-left: root.icon == "" ? 18px : 18px + root.font-size / 2;
+        padding-right: self.padding-left;
         Text {
-            text: root.text;
+            text: root.icon == "" ? root.text : "";
             font-size: root.font-size;
             font-family: root.font-family;
             font-weight: root.primary || root.active ? 600 : 400;
@@ -204,6 +216,16 @@ export component MButton inherits Nav {
             vertical-alignment: center;
             horizontal-alignment: root.text-align;
         }
+    }
+    if root.icon != "": Path {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        width: root.font-size;
+        height: root.font-size;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: root.primary || root.active ? MediaTheme.on-accent : MediaTheme.text;
+        commands: root.icon;
     }
 }
 
@@ -423,10 +445,14 @@ component Labelled inherits VerticalLayout {
 // One screen's scroll area. Rust keeps the focused element inside it.
 component Page inherits Rectangle {
     property <int> epoch: MediaState.epoch;
+    property <string> born;
     function report() {
-        MediaState.report("page", root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+        MediaState.report("page", root.absolute-position.x, root.absolute-position.y, root.width, root.height, root.born);
     }
-    init => { root.report(); }
+    init => {
+        root.born = MediaState.screen;
+        root.report();
+    }
     changed width => { root.report(); }
     changed height => { root.report(); }
     changed epoch => { root.report(); }
@@ -488,7 +514,7 @@ component TopBar inherits Rectangle {
         Rectangle { horizontal-stretch: 1; }
         HorizontalLayout {
             spacing: 8px;
-            MButton { nav-id: "top:add"; text: "+"; font-size: 24px; accessible-label: "Add"; }
+            MButton { nav-id: "top:add"; icon: "M11 4h2v7h7v2h-7v7h-2v-7H4v-2h7z"; font-size: 22px; accessible-label: "Add"; }
             MButton { nav-id: "top:settings"; text: "⚙"; font-size: 20px; font-family: "Segoe UI Symbol"; accessible-label: "Settings"; }
             MButton { nav-id: "top:exit"; text: "Exit"; }
         }
@@ -1010,7 +1036,7 @@ component Colors inherits VerticalLayout {
     spacing: 4px;
     H2 { text: "Colors"; font-size: 22px; color: MediaTheme.text; }
     Muted {
-        text: "Every colour in Media. Changes show at once and are kept for next time. Media's accent is separate from the rest of Launchpad's; until you change it here, it follows the accent set in Launchpad's Settings. Type a colour as #rrggbb and press Enter.";
+        text: "Every color in Media. Changes show right away and are kept for next time. Media has its own accent color: until you change it here, it uses the one from Launchpad's Settings. Type a color as #rrggbb and press Enter.";
         max-width: 900px;
     }
     if MediaState.contrast-warn != "": Text {
@@ -1061,7 +1087,7 @@ component Colors inherits VerticalLayout {
     }
     HorizontalLayout {
         alignment: start;
-        MButton { nav-id: "colors:reset"; text: "Reset all colours"; enabled: MediaState.colors-changed; }
+        MButton { nav-id: "colors:reset"; text: "Reset all colors"; enabled: MediaState.colors-changed; }
     }
 }
 
@@ -1149,7 +1175,7 @@ component Controller inherits VerticalLayout {
 component LibraryPrefs inherits VerticalLayout {
     spacing: 4px;
     H2 { text: "Library"; font-size: 22px; color: MediaTheme.text; }
-    Muted { text: "What the Folder choice under + starts with."; }
+    Muted { text: "The starting choices when you add a library folder with +."; }
     VerticalLayout {
         padding-top: 16px;
         spacing: 16px;

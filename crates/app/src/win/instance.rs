@@ -23,11 +23,34 @@ pub fn user_data_dir(args: &[String]) -> Option<PathBuf> {
 }
 
 /// The data folder: `--user-data-dir`, else %APPDATA%\launchpad as in 1.2.
+/// The app itself goes through `ui::storage::startup_dir` instead, which also
+/// reads the Data folder setting.
 pub fn data_dir(user_data_dir: Option<&Path>) -> PathBuf {
     match user_data_dir {
         Some(d) => std::path::absolute(d).unwrap_or_else(|_| d.to_path_buf()),
-        None => PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("launchpad"),
+        None => default_dir(),
     }
+}
+
+/// %APPDATA%\launchpad, as in 1.2.
+pub fn default_dir() -> PathBuf {
+    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("launchpad")
+}
+
+/// The folder Launchpad.exe is in.
+pub fn exe_dir() -> PathBuf {
+    std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).unwrap_or_default()
+}
+
+/// Running as the portable exe (no installer's Uninstall.exe beside it).
+pub fn portable() -> bool {
+    !exe_dir().join("Uninstall.exe").is_file()
+}
+
+/// Where the Data folder setting is kept: beside the portable exe, so a copy
+/// on a USB stick takes it along; in the default folder for the installed one.
+pub fn storage_pointer() -> PathBuf {
+    if portable() { exe_dir() } else { default_dir() }.join(launchpad_core::storage::POINTER)
 }
 
 /// The lock's name, also the MsgWindow's title: "Launchpad-" and a stable

@@ -12,6 +12,7 @@ import { Popouts } from "shared.slint";
 import { OrganizerDialogs, OrganizerState, LayoutCell, LayoutRow, SceneRow } from "organizer-dialogs.slint";
 import { PanelWindow, PanelZone, PanelLayout, PanelCrumb } from "organizer-panel.slint";
 import { OverlayWindow, OverlayZone, OverlayLabel, GridPlacerWindow, MenuWindow, MenuRow } from "organizer-windows.slint";
+import { StorageWindow } from "storage.slint";
 import { MediaWindow, MediaState, MediaTheme, MTile, MRow, MPrompt, MGroup, MItem, MColor, MMap, MSlot } from "media.slint";
 
 export { Theme, Popouts, GridState, TaskbarState, TrayState, ModalState, SettingsState }
@@ -20,6 +21,8 @@ export { SnapLayout, SnapZone }
 export { OrganizerState, LayoutCell, LayoutRow, SceneRow, PanelWindow, PanelZone, PanelLayout, PanelCrumb }
 export { OverlayWindow, OverlayZone, OverlayLabel, GridPlacerWindow, MenuWindow, MenuRow }
 // Media's window (src/ui/media/).
+// The data folder prompt (src/ui/storage.rs).
+export { StorageWindow }
 export { MediaWindow, MediaState, MediaTheme, MTile, MRow, MPrompt, MGroup, MItem, MColor, MMap, MSlot }
 
 export component MainWindow inherits Window {

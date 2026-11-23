@@ -36,7 +36,7 @@ const SECTIONS: [(&str, &str, &str); 8] = [
 /// Every setting: (section, label, hint, the rest of its text that search
 /// matches: button labels and options, as 1.2's `textContent` held them).
 /// The index is the item's number in settings.slint.
-const ITEMS: [(usize, &str, &str, &str); 34] = [
+const ITEMS: [(usize, &str, &str, &str); 36] = [
     (0, "Start with Windows", "", ""),
     (0, "Start fullscreen", "", ""),
     (0, "Minimize to tray on close", "Closing the window keeps Launchpad in the system tray. Use the tray icon's Quit to exit.", ""),
@@ -47,13 +47,13 @@ const ITEMS: [(usize, &str, &str, &str); 34] = [
     (1, "Accent color", "Used for focus rings, selections and active buttons.", "Reset"),
     (1, "Wallpaper", "", "Choose Image… Clear"),
     (1, "Top bar look", "", "Solid Translucent Transparent"),
-    (2, "Look", "", "Solid Translucent Transparent"),
+    (2, "Taskbar look", "", "Solid Translucent Transparent"),
     (2, "Location", "", "Bottom Top Left Right"),
     (2, "Alignment", "", "Edge (Windows 10) Center (Windows 11)"),
     (2, "Buttons", "", "Left / Top Right / Bottom"),
     (2, "System tray position", "Drag the clock, volume and network icons to reorder them. Right-click an empty spot on the taskbar to change these quickly.", "Snap to edge Snap to center Same side as taskbar buttons"),
     (3, "Show or hide Launchpad", "Click the button, then press the new keys.", ""),
-    (3, "Disable hotkey while another app is focused", "The keys go to games and editors instead. The hotkey still works from the desktop and taskbar.", ""),
+    (3, "Turn off the hotkey while another app is in front", "The keys go to that app instead, such as a game or an editor. The hotkey still works from the desktop and taskbar.", ""),
     (3, "Grid placer", "Opens a grid over the screen to size the window you're using: drag across cells, or use the arrow keys (Shift+arrows to resize) and Enter. Needs the window organizer.", ""),
     (4, "Window organizer", "Click a zone in one of the panel's layouts to move the window you're using there. Right-click an open window on the taskbar for the same layouts. While the panel is on, it also carries Launchpad's top bar on the screen Launchpad is on, and follows the top bar look. Make your own with Layouts.", ""),
     (4, "Organizer panel", "Auto-hide brings the panel down when the pointer rests against the top edge. Fullscreen apps cover it, apart from Launchpad itself.", "Always shown Auto-hide Off"),
@@ -72,6 +72,8 @@ const ITEMS: [(usize, &str, &str, &str); 34] = [
     (5, "SteamGridDB API key", "Adds game icons to Search Icons… and lets Media find covers, banners and logos (Customize art → Find Art Online). Free: sign in at steamgriddb.com, then Preferences → API.", ""),
     (5, "ScreenScraper account", "Lets Media find box art, fanart and logos for console and PC games on screenscraper.fr (Customize art → Find Art Online). Your free screenscraper.fr account; it raises your daily limit.", "user name password"),
     (5, "ScreenScraper developer login", "Leave empty to use the one Launchpad was built with. A developer id comes from ScreenScraper's forum.", "developer id password"),
+    (0, "Show the edit button when hovering over an app", "The pencil in the corner of an app. Right-click an app to edit it either way.", ""),
+    (6, "Data folder", "Where your apps, settings and the files you drag in are saved. Changing it copies them to the new folder and restarts Launchpad.", "Default Next to Launchpad.exe Custom folder storage location portable"),
 ];
 
 /// Settings → Appearance → Interface size, as settings.json's `uiScale`.
@@ -271,6 +273,9 @@ fn push(app: &App, w: &MainWindow) {
     g.set_minimize_to_tray(s.get("minimizeToTrayOnClose") != Some(&Value::Bool(false)));
     g.set_show_add_buttons(app.pref("launchpad-hide-add-buttons").as_deref() != Some("1"));
     g.set_show_app_names(app.pref("launchpad-hide-app-names").as_deref() != Some("1"));
+    g.set_data_location(super::storage::current(app).unwrap_or(-1));
+    g.set_data_folder(app.data_dir.to_string_lossy().as_ref().into());
+    g.set_show_edit_button(app.pref("launchpad-hide-edit-button").as_deref() != Some("1"));
     g.set_file_store_copy(s.get("fileStoreOnDrop").and_then(Value::as_str) != Some("link"));
     g.set_light(light);
     g.set_accent(super::prefs::parse_hex(&accent).unwrap_or_default());
@@ -517,6 +522,7 @@ fn toggle(app: &Rc<App>, key: &str, v: bool) {
         "fileStoreOnDrop" => save(app, json!({ "fileStoreOnDrop": if v { "copy" } else { "link" } })),
         "show-add-buttons" => app.set_pref("launchpad-hide-add-buttons", (!v).then_some("1")),
         "show-app-names" => app.set_pref("launchpad-hide-app-names", (!v).then_some("1")),
+        "show-edit-button" => app.set_pref("launchpad-hide-edit-button", (!v).then_some("1")),
         "light" => {
             app.set_pref("launchpad-theme", Some(if v { "light" } else { "dark" }));
             st(|s| s.accent_hex = None);
@@ -552,6 +558,7 @@ fn select(app: &Rc<App>, key: &str, i: usize) {
             }
             return;
         }
+        "dataLocation" => return super::storage::change(app, i as i32),
         "organizerPanel" => {
             if let Some(mode) = core_settings::PANEL_MODES.get(i) {
                 save(app, json!({ "organizerPanel": mode }));
@@ -943,12 +950,9 @@ fn download_and_run(version: String, done: impl FnOnce(&Rc<App>, launchpad_core:
     });
 }
 
-/// Running as the portable exe (no installer's Uninstall.exe beside it): an
-/// update is a new exe to download by hand, not an installer to run, which
-/// would install into Program Files.
-fn portable() -> bool {
-    std::env::current_exe().ok().and_then(|e| e.parent().map(|d| !d.join("Uninstall.exe").is_file())).unwrap_or(true)
-}
+/// The portable exe: an update is a new exe to download by hand, not an
+/// installer to run, which would install into Program Files.
+use crate::win::instance::portable;
 
 fn release_page(version: &str) -> String {
     format!("https://github.com/{}/releases/tag/v{version}", update::REPO)

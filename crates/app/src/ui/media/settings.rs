@@ -200,7 +200,7 @@ pub fn accepted(app: &Rc<App>, kind: &str, rest: &str) {
             let t = text.trim().to_ascii_lowercase();
             let hex = if t.starts_with('#') { t } else { format!("#{t}") };
             if hex.len() != 7 || !hex[1..].chars().all(|c| c.is_ascii_hexdigit()) {
-                return toast("Type a colour as #rrggbb, for example #5b8cff");
+                return toast("Type a color as #rrggbb, for example #5b8cff");
             }
             let mut o = color_overrides(app);
             o.insert(rest.to_string(), hex.into());

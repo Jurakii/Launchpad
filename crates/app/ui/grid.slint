@@ -543,7 +543,7 @@ export component Grid inherits Rectangle {
                         }
                         // Edit, on hover. Always there (just hidden) so moving onto it doesn't end the tile's hover and take it away.
                         Rectangle {
-                            property <bool> shown: (tta.has-hover || eta.has-hover) && !GridState.dragging;
+                            property <bool> shown: (tta.has-hover || eta.has-hover) && !GridState.dragging && !Theme.hide-edit-button;
                             x: 96px - 8px - 22px;
                             y: 2px;
                             width: 22px;

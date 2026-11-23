@@ -411,11 +411,16 @@ pub fn toast(text: &str) {
 
 fn bind(win: &MediaWindow) {
     let s = win.global::<MediaState>();
-    s.on_report(|id, x, y, w, h| {
+    s.on_report(|id, x, y, w, h, born| {
         if id.is_empty() {
             return;
         }
         md(|m| {
+            // The top bar is shared by every screen; anything else from a
+            // screen that's been replaced is about to go.
+            if area(&id) == 0 && born != m.screen {
+                return;
+            }
             if w <= 0.0 || h <= 0.0 {
                 m.rects.remove(id.as_str());
             } else {
@@ -608,6 +613,8 @@ fn reveal(id: &str) {
 pub fn show_screen(app: &Rc<App>, name: &'static str) {
     let target = md(|m| {
         m.screen = name;
+        // The new screen's elements report themselves as they're made.
+        m.rects.clear();
         let s = st(m);
         s.set_screen(name.into());
         s.set_page_y(0.0);
