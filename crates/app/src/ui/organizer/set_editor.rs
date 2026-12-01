@@ -2,7 +2,9 @@
 //! edits app sets (organizer-dialogs.slint's AppSetsModal). Every change is
 //! saved as it's made, as in the Layouts dialog.
 use super::app_sets as runner;
-use crate::ui::{modals, App, MainWindow, OrganizerState, SetAppRow};
+use crate::ui::settings::{accel_from_key, format_accel};
+use crate::ui::{modals, App, LayoutCell, LayoutRow, MainWindow, OrganizerState, SetAppRow};
+use crate::win::hotkey;
 use launchpad_core::ids::new_uuid;
 use launchpad_core::organizer::app_sets::{self, AppSet, Slot};
 use launchpad_core::organizer::layouts as core_layouts;
@@ -20,6 +22,8 @@ struct State {
     layout_ids: Vec<Option<String>>,
     zone_ids: Vec<String>,
     addable: Vec<String>,
+    /// Waiting for the keys of the set's hotkey.
+    capturing: bool,
 }
 
 thread_local! {
@@ -74,6 +78,20 @@ pub fn push(app: &App) {
         .as_ref()
         .map_or(vec![], |c| c.slots.iter().map(|s| SetAppRow { name: name_of(&s.item).into(), zone: s.zone.as_ref().and_then(|z| zones.iter().position(|x| &x.0 == z)).map_or(-1, |i| i as i32) }).collect());
     g.set_as_rows(ModelRc::new(VecModel::from(rows)));
+    let names_in = |zone: &str| current.as_ref().map_or(vec![], |c| c.slots.iter().filter(|s| s.zone.as_deref() == Some(zone)).map(|s| name_of(&s.item)).collect::<Vec<_>>());
+    let cells: Vec<LayoutCell> = layout.map_or(vec![], |l| {
+        l.zones
+            .iter()
+            .zip(&zones)
+            .map(|(z, (id, label))| {
+                let apps = names_in(id);
+                LayoutCell { id: id.into(), name: if apps.is_empty() { label.into() } else { apps.join(", ").into() }, x: z.x, y: z.y, w: z.w, h: z.h, selected: !apps.is_empty() }
+            })
+            .collect()
+    });
+    g.set_as_preview(LayoutRow { cols: layout.map_or(1, |l| l.cols), rows: layout.map_or(1, |l| l.rows), zones: ModelRc::new(VecModel::from(cells)), ..Default::default() });
+    g.set_as_hotkey(current.as_ref().and_then(|c| c.hotkey.as_deref()).map(format_accel).unwrap_or_default().into());
+    g.set_as_capturing(st(|s| s.capturing));
     g.set_as_addable(strings(std::iter::once("Add an app from your grid…".to_owned()).chain(addable.iter().map(|a| a.1.clone())).collect()));
     st(|s| {
         s.current = current.map(|c| c.id);
@@ -97,7 +115,7 @@ fn edit(app: &Rc<App>, f: impl FnOnce(&mut AppSet, &State)) {
 
 fn new_set(app: &Rc<App>) {
     let n = app_sets::load(&app.data_dir).len() + 1;
-    let set = AppSet { id: new_uuid(), name: format!("App set {n}"), layout: None, slots: vec![] };
+    let set = AppSet { id: new_uuid(), name: format!("App set {n}"), ..Default::default() };
     match app_sets::save(&app.data_dir, &set) {
         Ok(_) => st(|s| s.current = Some(set.id)),
         Err(e) => modals::alert(app, &e.to_string()),
@@ -113,6 +131,8 @@ fn delete(app: &Rc<App>) {
             modals::alert(app, &e.to_string());
         }
         st(|s| s.current = None);
+        // Hotkey ids follow the order.
+        super::register_set_hotkeys(app);
         push(app);
     });
 }
@@ -128,6 +148,66 @@ fn set_layout(set: &mut AppSet, layout: Option<String>, zones: &[String]) {
     }
 }
 
+/// Keys pressed while capturing the set's hotkey: Esc alone cancels.
+fn hotkey_key(app: &Rc<App>, text: &str, ctrl: bool, alt: bool, shift: bool, meta: bool) {
+    if !st(|s| s.capturing) {
+        return;
+    }
+    if text == char::from(slint::platform::Key::Escape).to_string() && !ctrl && !alt && !shift && !meta {
+        st(|s| s.capturing = false);
+        return push(app);
+    }
+    let Some(accel) = accel_from_key(text, ctrl, alt, shift, meta) else { return };
+    st(|s| s.capturing = false);
+    if let Err(msg) = set_hotkey(app, Some(accel)) {
+        modals::alert(app, &msg);
+    }
+    push(app);
+}
+
+/// Saves the set's hotkey and registers it; refused (the old one kept) when it's Launchpad's or another app's.
+fn set_hotkey(app: &Rc<App>, accel: Option<String>) -> Result<(), String> {
+    let Some(id) = st(|s| s.current.clone()) else { return Ok(()) };
+    let sets = app_sets::load(&app.data_dir);
+    let Some(set) = sets.iter().find(|x| x.id == id) else { return Ok(()) };
+    if let Some(a) = &accel {
+        if hotkey::parse(a).is_none() {
+            return Err("Couldn't set that hotkey.".into());
+        }
+        if app.hotkey.borrow().accel().is_some_and(|m| hotkey::same(a, m)) {
+            return Err("That's already Launchpad's show/hide hotkey.".into());
+        }
+        if super::grid_hotkey().is_some_and(|g| hotkey::same(a, &g)) {
+            return Err("That's already the grid placer's hotkey.".into());
+        }
+        if let Some(other) = sets.iter().find(|x| x.id != id && x.hotkey.as_deref().is_some_and(|h| hotkey::same(a, h))) {
+            return Err(format!("That's already the hotkey of the app set \"{}\".", other.name));
+        }
+    }
+    let old = set.hotkey.clone();
+    let save = |hotkey: Option<String>| app_sets::save(&app.data_dir, &AppSet { hotkey, ..set.clone() }).map_err(|e| e.to_string());
+    save(accel.clone())?;
+    super::register_set_hotkeys(app);
+    if let Some(a) = accel {
+        if !super::set_hotkey_registered(&id) {
+            save(old)?;
+            super::register_set_hotkeys(app);
+            return Err(format!("\"{}\" is already in use by another app.", format_accel(&a)));
+        }
+    }
+    Ok(())
+}
+
+fn move_set(app: &Rc<App>, delta: i32) {
+    let Some(id) = st(|s| s.current.clone()) else { return };
+    if let Err(e) = app_sets::move_set(&app.data_dir, &id, delta) {
+        modals::alert(app, &e.to_string());
+    }
+    // Hotkey ids follow the order.
+    super::register_set_hotkeys(app);
+    push(app);
+}
+
 fn launch(app: &Rc<App>) {
     let Some(id) = st(|s| s.current.clone()) else { return };
     // Out of the way of the windows being placed; the result comes as a notification.
@@ -139,7 +219,10 @@ pub fn bind(w: &MainWindow) {
     let g = w.global::<OrganizerState>();
     g.on_as_pick(|i| {
         crate::ui::later(move |app| {
-            st(|s| s.current = s.set_ids.get(i as usize).cloned());
+            st(|s| {
+                s.current = s.set_ids.get(i as usize).cloned();
+                s.capturing = false;
+            });
             push(app);
         })
     });
@@ -187,9 +270,31 @@ pub fn bind(w: &MainWindow) {
         })
     });
     g.on_as_launch(|| crate::ui::later(launch));
+    g.on_as_move(|d| crate::ui::later(move |app| move_set(app, d)));
+    g.on_as_hotkey_capture(|| {
+        crate::ui::later(|app| {
+            st(|s| s.capturing = true);
+            push(app);
+        })
+    });
+    g.on_as_hotkey_clear(|| {
+        crate::ui::later(|app| {
+            if let Err(msg) = set_hotkey(app, None) {
+                modals::alert(app, &msg);
+            }
+            push(app);
+        })
+    });
+    g.on_as_hotkey_key(|t, c, a, s, m| {
+        let t = t.to_string();
+        crate::ui::later(move |app| hotkey_key(app, &t, c, a, s, m));
+    });
     g.on_as_close(|| {
         crate::ui::later(|app| {
-            st(|s| s.open = false);
+            st(|s| {
+                s.open = false;
+                s.capturing = false;
+            });
             push(app);
         })
     });

@@ -86,6 +86,26 @@ pub fn all_folders(entries: &[Entry]) -> Vec<String> {
     out
 }
 
+/// `folders` (as `all_folders` gives them) in the user's `order`: the ones it
+/// names first, as it has them, then the rest by name.
+pub fn order_folders(folders: Vec<String>, order: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = order.iter().filter_map(|o| folders.iter().find(|f| f.eq_ignore_ascii_case(o)).cloned()).collect();
+    let rest: Vec<String> = folders.into_iter().filter(|f| !out.iter().any(|o| o.eq_ignore_ascii_case(f))).collect();
+    out.extend(rest);
+    out
+}
+
+/// `shown` (an ordered folder list) with `name` moved one place earlier (`delta` -1) or later (1).
+pub fn move_folder(mut shown: Vec<String>, name: &str, delta: i32) -> Vec<String> {
+    if let Some(i) = shown.iter().position(|f| f.eq_ignore_ascii_case(name)) {
+        let j = i as i64 + delta as i64;
+        if (0..shown.len() as i64).contains(&j) {
+            shown.swap(i, j as usize);
+        }
+    }
+    shown
+}
+
 /// Puts entry `id` in folder `name` (`on`) or takes it out. An existing
 /// folder's spelling wins over `name`'s. The changed entry back.
 pub fn set_folder(entries: &mut [Entry], id: &str, name: &str, on: bool) -> Result<Entry> {
@@ -605,6 +625,17 @@ mod tests {
         assert!(list[0].0.get("folders").is_none());
         assert!(set_folder(&mut list, ID_A, "  ", true).is_err());
         assert!(set_folder(&mut list, "nope", "x", true).is_err());
+    }
+
+    #[test]
+    fn folders_follow_the_users_order_then_names() {
+        let all: Vec<String> = ["Co-op", "favorites", "RPG"].map(String::from).to_vec();
+        // A folder since emptied ("gone") is skipped; ones never ordered come last.
+        let order: Vec<String> = ["rpg", "gone", "co-op"].map(String::from).to_vec();
+        let shown = order_folders(all, &order);
+        assert_eq!(shown, ["RPG", "Co-op", "favorites"]);
+        assert_eq!(move_folder(shown.clone(), "favorites", -1), ["RPG", "favorites", "Co-op"]);
+        assert_eq!(move_folder(shown, "rpg", -1), ["RPG", "Co-op", "favorites"]);
     }
 
     #[test]

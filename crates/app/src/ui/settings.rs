@@ -180,13 +180,13 @@ fn view(section: usize, query: &str) -> View {
 }
 
 /// formatAccelerator.
-fn format_accel(a: &str) -> String {
+pub(crate) fn format_accel(a: &str) -> String {
     a.replacen("CommandOrControl", "Ctrl", 1).replacen("Command", "Cmd", 1)
 }
 
 /// acceleratorFromEvent, from Slint's key text. None for a modifier alone
 /// (keep listening).
-fn accel_from_key(text: &str, ctrl: bool, alt: bool, shift: bool, meta: bool) -> Option<String> {
+pub(crate) fn accel_from_key(text: &str, ctrl: bool, alt: bool, shift: bool, meta: bool) -> Option<String> {
     use slint::platform::Key;
     let mut chars = text.chars();
     let c = chars.next()?;

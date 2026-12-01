@@ -34,7 +34,23 @@ fn open_windows() -> Vec<OpenWindow> {
 /// The program a grid item runs as, if Launchpad can find its windows.
 fn exe_of(e: &Entry) -> Option<String> {
     let s = |k| e.str(k).unwrap_or("");
-    core_scenes::app_exe(&SceneApp { kind: s("kind"), type_: s("type"), target: s("target"), name: s("name") }).map(str::to_owned)
+    core_scenes::app_exe(&SceneApp { kind: s("kind"), type_: s("type"), target: s("target"), name: s("name") }).map(full_path)
+}
+
+/// A bare program name ("mspaint.exe") as the full path its windows report, found as Windows finds it.
+/// shortcut: App Paths names (chrome.exe typed alone) aren't found, so aren't placed; look them up in the registry if that comes up.
+fn full_path(exe: &str) -> String {
+    use windows::core::HSTRING;
+    use windows::Win32::Storage::FileSystem::SearchPathW;
+    if exe.contains(['\\', '/']) {
+        return exe.to_owned();
+    }
+    let mut buf = [0u16; 1024];
+    let n = unsafe { SearchPathW(None, &HSTRING::from(exe), None, Some(&mut buf), None) } as usize;
+    if n == 0 || n > buf.len() {
+        return exe.to_owned();
+    }
+    String::from_utf16_lossy(&buf[..n])
 }
 
 fn plural(n: usize, one: &str) -> String {

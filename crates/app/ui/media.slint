@@ -99,6 +99,8 @@ export global MediaState {
     in property <bool> lib-recursive;
     // Home as a list with icons (Settings → Library).
     in property <bool> list-view;
+    // Settings → Library: the folders, in Home's order.
+    in property <[string]> lib-folders;
 
     // ---------- Customize ----------
     in property <string> cz-title;
@@ -1264,6 +1266,15 @@ component LibraryPrefs inherits VerticalLayout {
             MCheck { nav-id: "lib:list"; text: "Show games and videos as a list with icons"; checked: MediaState.list-view; }
         }
         Small { text: "Icons come from Customize art (Find Art Online fills them from SteamGridDB)."; }
+        if MediaState.lib-folders.length > 0: H2 { text: "Folder order"; }
+        if MediaState.lib-folders.length > 0: Small { text: "Folder rows on Home come in this order. Make folders in a game's Customize."; }
+        for f[i] in MediaState.lib-folders: HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Text { text: f; width: 260px; font-size: 18px; color: MediaTheme.text; vertical-alignment: center; overflow: elide; }
+            MButton { nav-id: "fo:up:" + f; text: "Move up"; enabled: i > 0; }
+            MButton { nav-id: "fo:down:" + f; text: "Move down"; enabled: i < MediaState.lib-folders.length - 1; }
+        }
     }
 }
 

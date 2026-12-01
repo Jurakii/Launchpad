@@ -167,6 +167,14 @@ pub fn activate(app: &Rc<App>, kind: &str, rest: &str) {
             let (l, r) = library_defaults(app);
             save_library_defaults(app, l, !r);
         }
+        ("fo", rest) => {
+            let (dir, name) = rest.split_once(':').unwrap_or(("", ""));
+            let shown = md(|m| super::folders_shown(&m.entries, &super::folder_order(app))).unwrap_or_default();
+            let moved = launchpad_core::media::library::move_folder(shown, name, if dir == "up" { -1 } else { 1 });
+            app.set_pref(super::FOLDER_ORDER_KEY, Some(&Value::from(moved).to_string()));
+            render_library(app);
+            super::render_home(app);
+        }
         ("lib", "list") => {
             app.set_pref(super::LIST_VIEW_KEY, (!super::list_view(app)).then_some("1"));
             render_library(app);
@@ -562,8 +570,11 @@ fn save_library_defaults(app: &Rc<App>, library: &str, recursive: bool) {
 
 fn render_library(app: &App) {
     let (l, r) = library_defaults(app);
+    let order = super::folder_order(app);
     md(|m| {
+        let folders: Vec<slint::SharedString> = super::folders_shown(&m.entries, &order).into_iter().map(Into::into).collect();
         let s = st(m);
+        s.set_lib_folders(ModelRc::new(VecModel::from(folders)));
         s.set_lib_type(if l == "videos" { "Videos" } else { "Games" }.into());
         s.set_lib_recursive(r);
         s.set_list_view(super::list_view(app));

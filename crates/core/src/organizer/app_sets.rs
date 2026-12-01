@@ -29,6 +29,8 @@ pub struct AppSet {
     /// A layout id (built-in or the user's); None: launch without placing.
     pub layout: Option<String>,
     pub slots: Vec<Slot>,
+    /// A global hotkey that launches the set (an Electron accelerator).
+    pub hotkey: Option<String>,
 }
 
 fn text(v: &Value, key: &str) -> Option<String> {
@@ -43,12 +45,17 @@ impl AppSet {
             name: clean_name(&text(v, "name").unwrap_or_default()),
             layout: text(v, "layout"),
             slots: slots.filter_map(|s| Some(Slot { item: text(s, "item")?, zone: text(s, "zone") })).take(MAX_SLOTS).collect(),
+            hotkey: text(v, "hotkey"),
         })
     }
 
     pub fn to_value(&self) -> Value {
         let apps: Vec<Value> = self.slots.iter().map(|s| json!({ "item": s.item, "zone": s.zone })).collect();
-        json!({ "id": self.id, "name": self.name, "layout": self.layout, "apps": apps })
+        let mut v = json!({ "id": self.id, "name": self.name, "layout": self.layout, "apps": apps });
+        if let Some(h) = &self.hotkey {
+            v["hotkey"] = h.as_str().into();
+        }
+        v
     }
 }
 
@@ -95,6 +102,19 @@ pub fn save(dir: &Path, set: &AppSet) -> Result<Vec<AppSet>> {
 pub fn remove(dir: &Path, id: &str) -> Result<Vec<AppSet>> {
     write(dir, |sets| {
         sets.retain(|s| s.id != id);
+        Ok(())
+    })
+}
+
+/// Moves set `id` one place earlier (`delta` -1) or later (1); the panel's menu lists them in this order.
+pub fn move_set(dir: &Path, id: &str, delta: i32) -> Result<Vec<AppSet>> {
+    write(dir, |sets| {
+        if let Some(i) = sets.iter().position(|s| s.id == id) {
+            let j = i as i64 + delta as i64;
+            if (0..sets.len() as i64).contains(&j) {
+                sets.swap(i, j as usize);
+            }
+        }
         Ok(())
     })
 }
@@ -196,6 +216,7 @@ mod tests {
             name: "  Work  ".into(),
             layout: Some("thirds".into()),
             slots: vec![Slot { item: "a".into(), zone: Some("left".into()) }, Slot { item: "b".into(), zone: None }],
+            hotkey: None,
         };
         assert_eq!(save(dir.path(), &set).unwrap()[0].name, "Work");
         assert_eq!(load(dir.path()), vec![AppSet { name: "Work".into(), ..set.clone() }]);
@@ -205,6 +226,22 @@ mod tests {
         let raw: Value = serde_json::from_str(&std::fs::read_to_string(dir.path().join("layouts.json")).unwrap()).unwrap();
         assert!(raw.get(KEY).is_none());
         assert!(save(dir.path(), &AppSet { id: "x".into(), ..Default::default() }).is_err());
+    }
+
+    #[test]
+    fn sets_move_and_keep_their_hotkey() {
+        let dir = temp_dir();
+        for id in ["a", "b", "c"] {
+            save(dir.path(), &AppSet { id: id.into(), name: id.into(), hotkey: (id == "b").then(|| "Alt+F5".into()), ..Default::default() }).unwrap();
+        }
+        let ids = |v: Vec<AppSet>| v.into_iter().map(|s| s.id).collect::<Vec<_>>();
+        assert_eq!(ids(move_set(dir.path(), "b", -1).unwrap()), ["b", "a", "c"]);
+        // Already first: stays.
+        assert_eq!(ids(move_set(dir.path(), "b", -1).unwrap()), ["b", "a", "c"]);
+        assert_eq!(ids(move_set(dir.path(), "a", 1).unwrap()), ["b", "c", "a"]);
+        let sets = load(dir.path());
+        assert_eq!(sets[0].hotkey.as_deref(), Some("Alt+F5"));
+        assert!(sets[1].to_value().get("hotkey").is_none());
     }
 
     #[test]

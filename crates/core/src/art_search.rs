@@ -27,7 +27,7 @@ pub const SS_NO_DEV: &str = "ScreenScraper didn't accept the login. It may need 
 pub fn ss_failure(status: u16) -> Option<&'static str> {
     match status {
         401 | 403 => Some("ScreenScraper didn't accept the login: check it in Settings → Icons & privacy"),
-        429 | 430 | 431 => Some("ScreenScraper's daily limit for this login is used up: try again tomorrow"),
+        429..=431 => Some("ScreenScraper's daily limit for this login is used up: try again tomorrow"),
         423 => Some("ScreenScraper is closed right now: try again later"),
         _ => None,
     }

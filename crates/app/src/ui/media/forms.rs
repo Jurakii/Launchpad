@@ -460,6 +460,7 @@ fn source_text(m: Option<&Value>) -> (String, bool) {
 }
 
 pub fn render_customize(app: &Rc<App>) {
+    let order = super::folder_order(app);
     md(|m| {
         let Some(e) = m.customizing.as_ref().and_then(|id| m.entries.iter().find(|e| e.id() == id)).cloned() else { return };
         let width = m.win.window().size().to_logical(super::scale(m)).width;
@@ -496,7 +497,7 @@ pub fn render_customize(app: &Rc<App>) {
         s.set_slots_bottom(ModelRc::new(VecModel::from(bottom)));
         s.set_slots_third(ModelRc::new(VecModel::from(third)));
         let mine = e.folders();
-        let folders: Vec<MFolder> = launchpad_core::media::library::all_folders(&m.entries)
+        let folders: Vec<MFolder> = super::folders_shown(&m.entries, &order)
             .into_iter()
             .map(|f| MFolder { on: mine.iter().any(|x| x.eq_ignore_ascii_case(&f)), name: f.into() })
             .collect();
@@ -643,7 +644,7 @@ pub(crate) fn ss_login(app: &App) -> Option<art_search::SsLogin> {
         dev_password = option_env!("LAUNCHPAD_SS_DEVPASSWORD").unwrap_or("").into();
     }
     let (user, password) = (get("screenScraperUser"), get("screenScraperPassword"));
-    (!dev_id.is_empty() || !user.is_empty()).then(|| art_search::SsLogin { dev_id, dev_password, user, password })
+    (!dev_id.is_empty() || !user.is_empty()).then_some(art_search::SsLogin { dev_id, dev_password, user, password })
 }
 
 /// Where to look a game up online: ScreenScraper and SteamGridDB logins.
@@ -652,6 +653,9 @@ struct Online {
     ss: Option<art_search::SsLogin>,
     sgdb: Option<String>,
 }
+
+/// (slot, the image's bytes, where it came from).
+type FoundArt = (&'static str, Vec<u8>, &'static str);
 
 impl Online {
     fn of(app: &App) -> Option<Online> {
@@ -663,7 +667,7 @@ impl Online {
     /// downloaded bytes with where they came from: ScreenScraper first (by
     /// the ROM file for a console game), SteamGridDB for what's still
     /// missing. Blocking: a worker thread's. Also why ScreenScraper refused, if it did.
-    fn art(&self, name: &str, rom: Option<&Path>, platform: Option<&str>, want: &[&'static str]) -> (Vec<(&'static str, Vec<u8>, &'static str)>, Option<&'static str>) {
+    fn art(&self, name: &str, rom: Option<&Path>, platform: Option<&str>, want: &[&'static str]) -> (Vec<FoundArt>, Option<&'static str>) {
         let mut http = services::Search;
         let get = |url: &str| core_art::download_image(url, &mut services::Http).ok();
         let mut out: Vec<(&'static str, Vec<u8>, &'static str)> = vec![];

@@ -34,6 +34,8 @@ use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::UI::WindowsAndMessaging::{WA_INACTIVE, WM_ACTIVATE};
 
 pub const HOTKEY_GRID: i32 = 2;
+/// App set hotkeys: this plus the set's place in the list (at most 100 sets).
+pub const HOTKEY_SET_BASE: i32 = 100;
 
 const ERR_GONE: &str = "That window has closed.";
 const ERR_DENIED: &str = "Windows won't let Launchpad move this window because the app is running as administrator.";
@@ -58,6 +60,8 @@ pub struct State {
     pub focused: Option<events::Foreground>,
     events: Option<events::Events>,
     grid_hotkey: Option<Hotkey>,
+    /// Each app set's hotkey, with the set's id.
+    set_hotkeys: Vec<(String, Hotkey)>,
     /// The layouts the panels and strip show (visible ones) and the gap.
     pub layouts: Vec<Layout>,
     pub gap: i32,
@@ -191,6 +195,7 @@ pub fn configure(app: &Rc<App>) {
         drag::cancel();
     }
     load_layouts(app);
+    register_set_hotkeys(app);
     panel::set_mode(app, if enabled { options.panel.as_str() } else { "off" });
     if enabled != was {
         panel::update_host(app);
@@ -290,6 +295,33 @@ pub fn grid_hotkey() -> Option<String> {
     st(|s| s.grid_hotkey.as_ref().and_then(|h| h.accel().map(str::to_string)))
 }
 
+/// Registers every app set's hotkey afresh (at start and when a set changes);
+/// one another app has is skipped. They work with the organizer off too.
+pub fn register_set_hotkeys(app: &App) {
+    st(|s| s.set_hotkeys.clear()); // unregisters, so a set can take over another's keys
+    let mut list = Vec::new();
+    for (i, set) in app_sets::list(app).into_iter().enumerate() {
+        let Some(accel) = set.hotkey else { continue };
+        let mut hk = Hotkey::new(&app.msg, HOTKEY_SET_BASE + i as i32);
+        if !hk.set(&accel) {
+            eprintln!("Could not register the hotkey \"{accel}\" of the app set \"{}\".", set.name);
+        }
+        list.push((set.id, hk));
+    }
+    st(|s| s.set_hotkeys = list);
+}
+
+/// Whether app set `id`'s hotkey is registered.
+pub fn set_hotkey_registered(id: &str) -> bool {
+    st(|s| s.set_hotkeys.iter().any(|(i, h)| i == id && h.accel().is_some()))
+}
+
+pub fn on_set_hotkey(app: &Rc<App>, hotkey_id: i32) {
+    let i = (hotkey_id - HOTKEY_SET_BASE) as usize;
+    let Some(id) = app_sets::list(app).into_iter().nth(i).map(|s| s.id) else { return };
+    app_sets::launch(app, &id, |app, msg| app.notify("App set", &msg));
+}
+
 pub fn on_grid_hotkey(app: &Rc<App>) {
     if let Err(e) = grid::open(app, None, None) {
         notify(app, &e);
@@ -317,6 +349,7 @@ pub fn shutdown() {
     menus::close(false);
     st(|s| {
         s.grid_hotkey = None;
+        s.set_hotkeys.clear();
         s.events = None;
     });
 }

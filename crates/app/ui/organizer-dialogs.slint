@@ -79,6 +79,15 @@ export global OrganizerState {
     callback as-add(int);
     callback as-launch();
     callback as-close();
+    // The set's layout, each zone named for the apps in it (selected: it has some).
+    in property <LayoutRow> as-preview;
+    // The set's hotkey as shown, "" for none; capturing: waiting for keys.
+    in property <string> as-hotkey;
+    in property <bool> as-capturing;
+    callback as-move(int);
+    callback as-hotkey-capture();
+    callback as-hotkey-clear();
+    callback as-hotkey-key(string, bool, bool, bool, bool);
 
     out property <bool> any-open: lay-open || sc-open || as-open;
 }
@@ -356,7 +365,41 @@ component ScenesModal inherits FocusScope {
     }
 }
 
+// The set's layout as it will be on the main display, with the apps in their zones.
+component SetPreview inherits Rectangle {
+    height: 120px;
+    border-radius: 6px;
+    background: Theme.bg;
+    for z in OrganizerState.as-preview.zones: Rectangle {
+        x: root.width * z.x / max(1, OrganizerState.as-preview.cols) + 3px;
+        y: root.height * z.y / max(1, OrganizerState.as-preview.rows) + 3px;
+        width: root.width * z.w / max(1, OrganizerState.as-preview.cols) - 6px;
+        height: root.height * z.h / max(1, OrganizerState.as-preview.rows) - 6px;
+        border-radius: 4px;
+        background: z.selected ? Theme.accent.transparentize(0.6) : Theme.muted.mix(Theme.panel, 0.25);
+        Text {
+            x: 6px;
+            width: parent.width - 12px;
+            text: z.name;
+            font-size: 12px;
+            color: z.selected ? Theme.text : Theme.muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            overflow: elide;
+        }
+    }
+}
+
 component AppSetsModal inherits FocusScope {
+    // The hotkey capture sees keys before the name field does.
+    capture-key-pressed(e) => {
+        if OrganizerState.as-capturing {
+            OrganizerState.as-hotkey-key(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift, e.modifiers.meta);
+            return accept;
+        }
+        reject
+    }
     key-pressed(e) => {
         if e.text == Key.Escape {
             OrganizerState.as-close();
@@ -392,6 +435,8 @@ component AppSetsModal inherits FocusScope {
                     color: Theme.muted;
                     vertical-alignment: center;
                 }
+                if OrganizerState.as-names.length > 1: LpButton { text: "Move up"; enabled: OrganizerState.as-current > 0; clicked => { OrganizerState.as-move(-1); } }
+                if OrganizerState.as-names.length > 1: LpButton { text: "Move down"; enabled: OrganizerState.as-current < OrganizerState.as-names.length - 1; clicked => { OrganizerState.as-move(1); } }
                 LpButton { text: "New set"; clicked => { OrganizerState.as-new(); } }
                 if OrganizerState.as-current >= 0: LpButton { text: "Delete"; danger: true; clicked => { OrganizerState.as-delete(); } }
             }
@@ -409,6 +454,7 @@ component AppSetsModal inherits FocusScope {
                     current-index <=> OrganizerState.as-layout;
                     selected => { OrganizerState.as-layout-picked(self.current-index); }
                 }
+                if OrganizerState.as-layout > 0: SetPreview { }
                 Caption { text: OrganizerState.as-layout > 0 ? "Apps, and the zone each one goes in" : "Apps"; }
                 if OrganizerState.as-rows.length == 0: Text {
                     text: "No apps yet. Add some from your grid below.";
@@ -442,6 +488,26 @@ component AppSetsModal inherits FocusScope {
                         // Setting the index alone leaves the picked name showing.
                         self.current-value = OrganizerState.as-addable[0];
                     }
+                }
+                Caption { text: "Hotkey"; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    LpButton {
+                        min-w: 120px;
+                        active: OrganizerState.as-capturing;
+                        text: OrganizerState.as-capturing ? "Press keys… (Esc to cancel)" : OrganizerState.as-hotkey != "" ? OrganizerState.as-hotkey : "Set a hotkey";
+                        clicked => {
+                            root.focus();
+                            OrganizerState.as-hotkey-capture();
+                        }
+                    }
+                    if OrganizerState.as-hotkey != "" && !OrganizerState.as-capturing: LpButton { text: "Clear"; clicked => { OrganizerState.as-hotkey-clear(); } }
+                }
+                Text {
+                    text: "Launches the set from any app.";
+                    font-size: 12px;
+                    color: Theme.muted;
                 }
             }
             HorizontalLayout {

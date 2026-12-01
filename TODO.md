@@ -64,6 +64,20 @@ Back up `%APPDATA%\launchpad` first (copy the folder somewhere). Each item is a 
 - [ ] Test on a PC with Epic and GOG games installed.
 - [ ] Your own ScreenScraper account with Test login: if it says a developer id is needed, ask for one on ScreenScraper's forum and add the repo secrets (section 3).
 
+## 3d. In 1.3.4 (plan: `docs/v1.3.4-outline.md`)
+
+- [x] Settings → Backup & updates → Data folder: the default folder, next to the exe (portable), or any folder (network and cloud drives too). First run asks; changing it offers to copy the data over; a folder that can't be reached at start asks for another instead of starting empty.
+- [x] Settings → Appearance: turn off the edit button that shows when hovering over an app.
+- [x] Organizer panel: clicking a layout opens a bigger picker; click a zone to put the window there.
+- [x] Media: no more getting stuck after scrolling Customize to the bottom and going back; the + button is centred.
+- [x] Settings wording pass.
+- [x] Media: Find Art Online fills icons (SteamGridDB) and screenshots (ScreenScraper) too.
+- [x] Media: folders. A game's Customize puts it in one or more folders; each folder is a row on Home. Settings → Library → Folder order sets the rows' order.
+- [x] Media: Settings → Library shows Home as a list with icons.
+- [x] App sets: apps from the grid that open together, each in a zone of a layout on the main display. Settings → Window organizer → Edit App Sets… makes them (with a preview of the layout, a hotkey each, and their order); the organizer panel's scenes button and the hotkey launch them. A setting picks what happens to apps already open: close and reopen them (default), or use their windows.
+- [ ] Your tests: Find Art Online for icons and screenshots with your SteamGridDB and ScreenScraper keys; moving your real data folder (back it up first) to a custom folder and a network or cloud drive.
+- Not done: dragging to reorder folders and sets (Move up / Move down buttons instead: Media is driven by a controller, and the set list is a dropdown).
+
 ## 4. Phase 7: cut-over (after 1.3.1 is settled)
 
 - [ ] Full parity pass: every row of `features.md` on 1.2.2 and 1.3 side by side; fix or write down each difference.

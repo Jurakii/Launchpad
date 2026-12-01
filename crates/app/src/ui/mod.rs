@@ -241,6 +241,7 @@ fn on_msg_event(ev: wtray::Event) {
         wtray::Event::ShowRequest => app.show(true),
         wtray::Event::TrayMenu { x, y } => app.tray_menu(x, y),
         wtray::Event::Hotkey(organizer::HOTKEY_GRID) => organizer::on_grid_hotkey(app),
+        wtray::Event::Hotkey(id) if id >= organizer::HOTKEY_SET_BASE => organizer::on_set_hotkey(app, id),
         wtray::Event::DisplayChange => {
             let app = app.clone();
             // Sent while Windows is still rearranging: look once it's done.

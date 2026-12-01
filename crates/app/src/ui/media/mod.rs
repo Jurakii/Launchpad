@@ -44,6 +44,18 @@ pub const LIST_VIEW_KEY: &str = "launchpad-media-list-view";
 pub fn list_view(app: &App) -> bool {
     app.pref(LIST_VIEW_KEY).as_deref() == Some("1")
 }
+
+/// A JSON list of folder names: Home's folder rows in this order (Settings → Library).
+pub const FOLDER_ORDER_KEY: &str = "launchpad-media-folder-order";
+
+pub fn folder_order(app: &App) -> Vec<String> {
+    app.pref(FOLDER_ORDER_KEY).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+/// Every folder in use, in the user's order.
+pub fn folders_shown(entries: &[launchpad_core::media::library::Entry], order: &[String]) -> Vec<String> {
+    launchpad_core::media::library::order_folders(launchpad_core::media::library::all_folders(entries), order)
+}
 const TAB_ORDER: [&str; 3] = ["games", "videos", "all"];
 // Gamepad button numbers (standard mapping) as people call them.
 const BUTTON_NAMES: [&str; 17] = [
@@ -677,7 +689,7 @@ fn render_prompts() {
 
 /// homeRows(): Continue, then each folder (1.3.4), then each platform's
 /// games not in a folder, then videos.
-fn home_rows(m: &Media) -> Vec<(String, bool, Vec<usize>)> {
+fn home_rows(m: &Media, order: &[String]) -> Vec<(String, bool, Vec<usize>)> {
     let shown: Vec<usize> = (0..m.entries.len()).filter(|&i| m.tab == "all" || m.entries[i].library() == m.tab).collect();
     let e = |i: usize| &m.entries[i];
     let mut rows = Vec::new();
@@ -688,7 +700,7 @@ fn home_rows(m: &Media) -> Vec<(String, bool, Vec<usize>)> {
         rows.push(("Continue".to_string(), false, played));
     }
     let folders: Vec<Vec<String>> = (0..m.entries.len()).map(|i| e(i).folders()).collect();
-    for name in launchpad_core::media::library::all_folders(&m.entries) {
+    for name in folders_shown(&m.entries, order) {
         let mut list: Vec<usize> = shown.iter().copied().filter(|&i| folders[i].iter().any(|f| f.eq_ignore_ascii_case(&name))).collect();
         if !list.is_empty() {
             list.sort_by(|&a, &b| compare_names(e(a).name(), e(b).name()));
@@ -768,9 +780,10 @@ fn tile_for(app: &App, m: &mut Media, ri: usize, i: usize, wide_row: bool) -> MT
 }
 
 pub fn render_home(app: &Rc<App>) {
+    let order = folder_order(app);
     md(|m| {
         st(m).set_list_view(list_view(app));
-        let rows = home_rows(m);
+        let rows = home_rows(m, &order);
         let mut models = Vec::new();
         let mut out = Vec::new();
         for (ri, (title, wide, list)) in rows.iter().enumerate() {
@@ -942,7 +955,7 @@ fn activate(app: &Rc<App>, id: &str) {
                 launcher(|l| l.stop(&rid));
             }
         }
-        ("sec", _) | ("profile", _) | ("preset", _) | ("pf", _) | ("reset", _) | ("colors", _) | ("map", _) | ("dz", _) | ("lib", _) => {
+        ("sec", _) | ("profile", _) | ("preset", _) | ("pf", _) | ("reset", _) | ("colors", _) | ("map", _) | ("dz", _) | ("lib", _) | ("fo", _) => {
             settings::activate(app, kind, rest)
         }
         _ => forms::activate(app, kind, rest),
