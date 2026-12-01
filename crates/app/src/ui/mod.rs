@@ -98,6 +98,8 @@ pub fn run(args: &[String]) -> Result<i32> {
     // scale for every window; a second display at another scale gets this one.
     // Read before the backend starts: a storage prompt (below) fixes the scale
     // for the run, so one that switches to a scaled setup applies it next run.
+    // A restart from Settings inherits our environment, so a size set before must not carry over.
+    std::env::remove_var("SLINT_SCALE_FACTOR");
     let set_scale = |dir: &std::path::Path| {
         if let Some(ui) = core_settings::load(dir).get("uiScale").and_then(serde_json::Value::as_f64).filter(|v| (1.0..=2.0).contains(v) && *v != 1.0) {
             std::env::set_var("SLINT_SCALE_FACTOR", (ui * win::display::primary_scale()).to_string());
