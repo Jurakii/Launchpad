@@ -51,6 +51,8 @@ struct Panel {
     message: Option<Timer>,
     /// The hosted crumbs' (x, width) in logical px, by index.
     crumb_geom: Vec<(f32, f32)>,
+    /// The layouts its thumbnails show, so they're only rebuilt on a change.
+    shown_layouts: Option<Vec<launchpad_core::organizer::zones::Layout>>,
 }
 
 /// Launchpad's main window, as the panels need it.
@@ -247,6 +249,7 @@ fn create(app: &Rc<App>, m: Monitor) {
             failures: 0,
             message: None,
             crumb_geom: Vec::new(),
+            shown_layouts: None,
         })
     });
     let i = ps(|p| p.list.len() - 1);
@@ -572,7 +575,13 @@ fn push_one(app: &App, i: usize) {
     crate::ui::prefs::apply_theme(app, &win.global::<Theme>());
     let wa = rect(&m.work);
     win.set_aspect((wa.width / wa.height.max(1.0)) as f32);
-    win.set_layouts(layouts_model());
+    // Rebuilding the thumbnails between a press and its release (any focus
+    // change pushes) loses the click, so they're only rebuilt on a change.
+    let layouts = org(|s| s.layouts.clone());
+    let changed = ps(|p| p.list.get_mut(i).is_some_and(|x| x.shown_layouts.replace(layouts.clone()).as_ref() != Some(&layouts)));
+    if changed {
+        win.set_layouts(layouts_model());
+    }
     win.set_bar_height(HEIGHT_DIP as f32);
     let target = super::target();
     let shown = target.as_ref().filter(|t| t.visible && t.kind == events::Kind::App);

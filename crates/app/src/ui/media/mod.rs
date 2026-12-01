@@ -38,11 +38,45 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
 
 pub const LIBRARY_DEFAULTS_KEY: &str = "launchpad-media-library-defaults";
-/// "1": Home as a list with icons (Settings → Library).
+/// "1": Home as a list with icons (1.3.4; read when LAYOUT_KEY isn't set).
 pub const LIST_VIEW_KEY: &str = "launchpad-media-list-view";
+/// Home's layout (Settings → Display): one of LAYOUTS.
+pub const LAYOUT_KEY: &str = "launchpad-media-layout";
+pub const LAYOUTS: [&str; 3] = ["rows", "grid", "list"];
+/// Tile size (Settings → Display): one of TILE_SIZES, medium when unset.
+pub const TILE_SIZE_KEY: &str = "launchpad-media-tile-size";
+pub const TILE_SIZES: [(&str, &str, f32); 3] = [("small", "Small", 0.8), ("medium", "Medium", 1.0), ("large", "Large", 1.25)];
+/// "1" hides that part of Home (Settings → Display).
+pub const HIDE_CONTINUE_KEY: &str = "launchpad-media-hide-continue";
+pub const HIDE_HERO_KEY: &str = "launchpad-media-hide-hero";
+pub const HIDE_CLOCK_KEY: &str = "launchpad-media-hide-clock";
+/// Whose button names and icons to show (Settings → Controller): an index into PAD_STYLES.
+pub const PAD_ICONS_KEY: &str = "launchpad-media-pad-icons";
+pub const PAD_STYLES: [(&str, &str); 3] = [("xbox", "Xbox"), ("playstation", "PlayStation"), ("nintendo", "Nintendo")];
+
+pub fn layout(app: &App) -> &'static str {
+    match app.pref(LAYOUT_KEY) {
+        Some(l) => LAYOUTS.iter().find(|x| **x == l).copied().unwrap_or("rows"),
+        None if app.pref(LIST_VIEW_KEY).as_deref() == Some("1") => "list",
+        None => "rows",
+    }
+}
 
 pub fn list_view(app: &App) -> bool {
-    app.pref(LIST_VIEW_KEY).as_deref() == Some("1")
+    layout(app) == "list"
+}
+
+/// The TILE_SIZES row in use.
+pub fn tile_size(app: &App) -> usize {
+    app.pref(TILE_SIZE_KEY).and_then(|s| TILE_SIZES.iter().position(|t| t.0 == s)).unwrap_or(1)
+}
+
+pub fn hidden(app: &App, key: &str) -> bool {
+    app.pref(key).as_deref() == Some("1")
+}
+
+pub fn pad_style(app: &App) -> usize {
+    app.pref(PAD_ICONS_KEY).and_then(|s| PAD_STYLES.iter().position(|p| p.0 == s)).unwrap_or(0)
 }
 
 /// A JSON list of folder names: Home's folder rows in this order (Settings → Library).
@@ -57,14 +91,26 @@ pub fn folders_shown(entries: &[launchpad_core::media::library::Entry], order: &
     launchpad_core::media::library::order_folders(launchpad_core::media::library::all_folders(entries), order)
 }
 const TAB_ORDER: [&str; 3] = ["games", "videos", "all"];
-// Gamepad button numbers (standard mapping) as people call them.
-const BUTTON_NAMES: [&str; 17] = [
-    "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Back", "Start", "Left stick", "Right stick", "D-pad up", "D-pad down", "D-pad left",
-    "D-pad right", "Guide",
+// Gamepad button numbers (standard mapping, by position) as each make labels
+// them, in PAD_STYLES' order. The face buttons are 0-3: bottom, right, left, top.
+const BUTTON_NAMES: [[&str; 17]; 3] = [
+    ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "Left stick", "Right stick", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "Xbox"],
+    ["✕", "○", "□", "△", "L1", "R1", "L2", "R2", "Create", "Options", "L3", "R3", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "PS"],
+    ["B", "A", "Y", "X", "L", "R", "ZL", "ZR", "−", "+", "Left stick", "Right stick", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "Home"],
 ];
+// The face buttons' colours; Nintendo's are plain.
+const FACE_TINTS: [Option<[u32; 4]>; 3] = [Some([0x5dbb3f, 0xe5484d, 0x3b8eea, 0xf2c230]), Some([0x7ea6f0, 0xe8636b, 0xd98cc6, 0x3fc7a8]), None];
 
-pub fn button_name(b: u32) -> String {
-    BUTTON_NAMES.get(b as usize).map_or_else(|| format!("Button {}", b + 1), |s| s.to_string())
+pub fn button_name(b: u32, style: usize) -> String {
+    BUTTON_NAMES[style.min(2)].get(b as usize).map_or_else(|| format!("Button {}", b + 1), |s| s.to_string())
+}
+
+/// How a button's cap is drawn: (round, tint) for a face button, else (false, None).
+pub fn button_look(b: u32, style: usize) -> (bool, Option<slint::Color>) {
+    if b > 3 {
+        return (false, None);
+    }
+    (true, FACE_TINTS[style.min(2)].map(|t| slint::Color::from_rgb_u8((t[b as usize] >> 16) as u8, (t[b as usize] >> 8) as u8, t[b as usize] as u8)))
 }
 
 pub(crate) struct Running {
@@ -120,6 +166,10 @@ pub(crate) struct Media {
     section: &'static str,
     editing: Option<settings::Editing>,
     edits: HashMap<String, String>,
+    /// PAD_STYLES index: whose button names to show.
+    pad_style: usize,
+    /// A clean-up button pressed once, waiting for the second press.
+    armed: Option<&'static str>,
 }
 
 thread_local! {
@@ -256,6 +306,8 @@ pub fn open(app: &Rc<App>) {
         section: "profiles",
         editing: None,
         edits: HashMap::new(),
+        pad_style: pad_style(app),
+        armed: None,
     };
     MEDIA.with_borrow_mut(|m| *m = Some(media));
     apply_theme(app);
@@ -529,10 +581,12 @@ fn back(app: &Rc<App>) {
     if md(|m| m.capture.is_some()).unwrap_or(false) {
         return settings::cancel_capture(app);
     }
-    match md(|m| m.screen) {
-        Some("home") => close(app),
-        Some(_) => show_screen(app, "home"),
-        None => {}
+    let Some((screen, focus, section)) = md(|m| (m.screen, m.focus.clone(), m.section)) else { return };
+    match screen {
+        "home" => close(app),
+        // A pad has no Tab: Back steps out of a section to the section list, then to Home.
+        "settings" if !focus.starts_with("sec:") && area(&focus) == 0 => set_focus(app, &format!("sec:{section}")),
+        _ => show_screen(app, "home"),
     }
 }
 
@@ -587,6 +641,15 @@ fn first_of(m: &Media) -> String {
 }
 
 pub fn set_focus(app: &Rc<App>, id: &str) {
+    if let Some(sec) = id.strip_prefix("sec:") {
+        if md(|m| m.screen == "settings" && m.section != sec).unwrap_or(false) {
+            return settings::activate(app, "sec", sec);
+        }
+    }
+    if md(|m| m.armed.is_some_and(|a| id.strip_prefix("clean:") != Some(a))).unwrap_or(false) {
+        md(|m| m.armed = None);
+        settings::render_library(app);
+    }
     let Some(field) = md(|m| {
         m.focus = id.to_string();
         st(m).set_focus(id.into());
@@ -602,6 +665,10 @@ pub fn set_focus(app: &Rc<App>, id: &str) {
     }
     if id.starts_with("tile:") {
         show_hero(app, tile_entry(id));
+    }
+    // Settings' Back prompt says where Back goes from here.
+    if md(|m| m.screen == "settings").unwrap_or(false) {
+        render_prompts();
     }
     // After the window has laid out what may just have appeared.
     let id = id.to_string();
@@ -654,33 +721,46 @@ pub fn show_screen(app: &Rc<App>, name: &'static str) {
 fn render_prompts() {
     md(|m| {
         let pad = m.pad_input;
+        let style = m.pad_style;
         let mapping = active_mapping(m);
-        let name_of = |action: &str| mapping.iter().find(|(_, a)| *a == action).map(|(b, _)| button_name(*b));
-        let glyph = |action: &str| -> Option<String> {
+        let button_of = |action: &str| mapping.iter().find(|(_, a)| *a == action).map(|(b, _)| *b);
+        let name_of = |action: &str| button_of(action).map(|b| button_name(b, style));
+        let key = |text: &str| Some((text.to_string(), false, None));
+        let glyph = |action: &str| -> Option<(String, bool, Option<slint::Color>)> {
             if !pad {
                 return match action {
-                    "select" => Some("Enter".into()),
-                    "move" => Some("Arrows".into()),
-                    "back" => Some("Esc".into()),
-                    "customize" => Some("C".into()),
+                    "select" => key("Enter"),
+                    "move" => key("Arrows"),
+                    "back" => key("Esc"),
+                    "customize" => key("C"),
                     _ => None,
                 };
             }
             match action {
-                "move" => Some("D-pad".into()),
-                "tabs" => Some(format!("{} / {}", name_of("tabPrev")?, name_of("tabNext")?)),
-                other => name_of(other),
+                "move" => key("D-pad"),
+                "tabs" => key(&format!("{} / {}", name_of("tabPrev")?, name_of("tabNext")?)),
+                other => {
+                    let b = button_of(other)?;
+                    let (round, tint) = button_look(b, style);
+                    Some((button_name(b, style), round, tint))
+                }
             }
         };
+        let in_section = m.screen == "settings" && !m.focus.starts_with("sec:") && area(&m.focus) == 0;
         let basic: &[(&str, &str)] = &[("select", "Select"), ("move", "Move"), ("back", "Back")];
         let list: &[(&str, &str)] = match m.screen {
             "home" => &[("select", "Launch"), ("move", "Move"), ("customize", "Customize art"), ("tabs", "Switch tab"), ("menu", "Settings"), ("back", "Exit Media")],
-            "settings" => &[("select", "Select"), ("move", "Move"), ("tabs", "Switch section"), ("back", "Back")],
+            "settings" if in_section => &[("select", "Select"), ("move", "Move"), ("tabs", "Switch section"), ("back", "Sections")],
+            "settings" => &[("select", "Open"), ("move", "Move"), ("tabs", "Switch section"), ("back", "Back")],
             "running" => &[("select", "Close it"), ("back", "Back to library")],
             _ => basic,
         };
-        let prompts: Vec<MPrompt> =
-            list.iter().filter_map(|(a, label)| glyph(a).map(|g| MPrompt { glyph: g.into(), label: (*label).into() })).collect();
+        let prompts: Vec<MPrompt> = list
+            .iter()
+            .filter_map(|(a, label)| {
+                glyph(a).map(|(g, round, tint)| MPrompt { glyph: g.into(), label: (*label).into(), round, tinted: tint.is_some(), tint: tint.unwrap_or_default() })
+            })
+            .collect();
         st(m).set_prompts(ModelRc::new(VecModel::from(prompts)));
     });
 }
@@ -689,14 +769,14 @@ fn render_prompts() {
 
 /// homeRows(): Continue, then each folder (1.3.4), then each platform's
 /// games not in a folder, then videos.
-fn home_rows(m: &Media, order: &[String]) -> Vec<(String, bool, Vec<usize>)> {
+fn home_rows(m: &Media, order: &[String], continue_row: bool) -> Vec<(String, bool, Vec<usize>)> {
     let shown: Vec<usize> = (0..m.entries.len()).filter(|&i| m.tab == "all" || m.entries[i].library() == m.tab).collect();
     let e = |i: usize| &m.entries[i];
     let mut rows = Vec::new();
     let mut played: Vec<usize> = shown.iter().copied().filter(|&i| num(e(i), "launchCount") > 0.0).collect();
     played.sort_by(|&a, &b| num(e(b), "lastLaunched").total_cmp(&num(e(a), "lastLaunched")));
     played.truncate(12);
-    if !played.is_empty() {
+    if continue_row && !played.is_empty() {
         rows.push(("Continue".to_string(), false, played));
     }
     let folders: Vec<Vec<String>> = (0..m.entries.len()).map(|i| e(i).folders()).collect();
@@ -759,7 +839,8 @@ fn tile_for(app: &App, m: &mut Media, ri: usize, i: usize, wide_row: bool) -> MT
     let e = m.entries[i].clone();
     let wide = wide_row || e.library() == "videos";
     let slots: &[&str] = if wide { &["banner", "screenshot", "cover"] } else { &["cover", "banner", "screenshot"] };
-    let (w, h) = if wide { (220.0, 124.0) } else { (150.0, 210.0) };
+    let k = TILE_SIZES[tile_size(app)].2;
+    let (w, h) = if wide { (220.0 * k, 124.0 * k) } else { (150.0 * k, 210.0 * k) };
     // The list shows icons, not art: decode only what's on screen.
     let list = list_view(app);
     let art = if list { None } else { image(app, m, &e, slots, w, h, true) };
@@ -781,9 +862,16 @@ fn tile_for(app: &App, m: &mut Media, ri: usize, i: usize, wide_row: bool) -> MT
 
 pub fn render_home(app: &Rc<App>) {
     let order = folder_order(app);
+    let size = TILE_SIZES[tile_size(app)];
     md(|m| {
-        st(m).set_list_view(list_view(app));
-        let rows = home_rows(m, &order);
+        let s = st(m);
+        s.set_layout(layout(app).into());
+        s.set_tile_scale(size.2);
+        s.set_tile_size(size.1.into());
+        s.set_show_continue(!hidden(app, HIDE_CONTINUE_KEY));
+        s.set_show_hero(!hidden(app, HIDE_HERO_KEY));
+        s.set_show_clock(!hidden(app, HIDE_CLOCK_KEY));
+        let rows = home_rows(m, &order, !hidden(app, HIDE_CONTINUE_KEY));
         let mut models = Vec::new();
         let mut out = Vec::new();
         for (ri, (title, wide, list)) in rows.iter().enumerate() {
@@ -820,7 +908,12 @@ pub fn render_home(app: &Rc<App>) {
 }
 
 fn show_hero(app: &Rc<App>, id: &str) {
+    let off = hidden(app, HIDE_HERO_KEY);
     md(|m| {
+        if off {
+            m.hero = id.to_string();
+            return;
+        }
         let Some(e) = m.entries.iter().find(|e| e.id() == id).cloned() else { return };
         let mut info = vec![if e.library() == "videos" { "Video".to_string() } else { platform_name(e.platform()) }];
         if let Some(y) = e.0.get("meta").and_then(|v| v.get("year")).filter(|v| launchpad_core::truthy(Some(v))) {
@@ -955,7 +1048,7 @@ fn activate(app: &Rc<App>, id: &str) {
                 launcher(|l| l.stop(&rid));
             }
         }
-        ("sec", _) | ("profile", _) | ("preset", _) | ("pf", _) | ("reset", _) | ("colors", _) | ("map", _) | ("dz", _) | ("lib", _) | ("fo", _) => {
+        ("sec", _) | ("profile", _) | ("preset", _) | ("pf", _) | ("reset", _) | ("colors", _) | ("map", _) | ("dz", _) | ("lib", _) | ("fo", _) | ("disp", _) | ("pad", _) | ("clean", _) => {
             settings::activate(app, kind, rest)
         }
         _ => forms::activate(app, kind, rest),

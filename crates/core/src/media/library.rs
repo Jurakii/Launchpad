@@ -378,6 +378,25 @@ impl Library {
         })
     }
 
+    /// Drops every entry `gone` picks from library.json, then deletes their
+    /// art folders. Returns how many were removed.
+    pub fn remove_entries(&mut self, gone: impl Fn(&Entry) -> bool) -> Result<usize> {
+        let (removed, kept): (Vec<Entry>, Vec<Entry>) = self.load()?.into_iter().partition(|e| gone(e));
+        if removed.is_empty() {
+            return Ok(0);
+        }
+        self.save(&kept)?;
+        for e in &removed {
+            let Ok(dir) = self.media_dir_for(e.id()) else { continue };
+            if let Err(err) = fs::remove_dir_all(&dir) {
+                if err.kind() != io::ErrorKind::NotFound {
+                    eprintln!("Failed to delete art in {}: {err}", dir.display());
+                }
+            }
+        }
+        Ok(removed.len())
+    }
+
     /// The art folder for one entry, or an error for anything but a UUID.
     pub fn media_dir_for(&self, id: &str) -> Result<PathBuf> {
         if !is_valid_id(id) {
@@ -509,6 +528,20 @@ mod tests {
         library.save(&[plain("A")]).unwrap();
         assert_eq!(on_disk(&file)[0]["name"], "A");
         assert_eq!(library.get_load_issue(), None);
+    }
+
+    #[test]
+    fn remove_entries_saves_the_rest_and_deletes_only_the_removed_art() {
+        let Setup { dir, mut library, file, .. } = setup();
+        library.save(&[entry("Gone", json!({ "available": false })), entry("Kept", json!({ "id": ID_B }))]).unwrap();
+        for id in [ID_A, ID_B] {
+            fs::create_dir_all(library.media_dir_for(id).unwrap()).unwrap();
+        }
+        assert_eq!(library.remove_entries(|e| !e.available()).unwrap(), 1);
+        assert_eq!(on_disk(&file).as_array().unwrap().len(), 1);
+        assert_eq!(on_disk(&file)[0]["name"], "Kept");
+        assert_eq!(list_dir(&dir.path().join("media")), vec![ID_B.to_string()]);
+        assert_eq!(library.remove_entries(|_| false).unwrap(), 0);
     }
 
     #[test]

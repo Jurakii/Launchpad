@@ -180,6 +180,9 @@ fn icon_of(app: &App, e: &Entry, px: u32) -> (Image, i32, bool) {
     if e.str("special") == Some("recycleBin") && !e.truthy("iconIsCustom") {
         return (Image::default(), 3, false);
     }
+    if e.str("type") == Some(super::organizer::app_sets::TILE_TYPE) && !e.truthy("iconIsCustom") {
+        return (Image::default(), 6, false);
+    }
     let thumb = stored && e.str("thumbState") == Some("ready");
     let size = if thumb { px * 3 / 2 } else { px };
     match e.str("iconPath").filter(|p| !p.is_empty()).and_then(|p| app.images.icon(Path::new(p), size)) {
@@ -565,6 +568,12 @@ fn activate(app: &Rc<App>, id: &str) {
 
 /// launchApp: off the UI thread, then the launch is recorded (feeds Recent).
 fn launch_item(app: &Rc<App>, id: &str) {
+    // Bound first: the borrow must end before `apply` writes the list.
+    let set = find(&app.apps.borrow(), id).and_then(super::organizer::app_sets::tile_set);
+    if let Some(set) = set {
+        apply(app, |apps| items::record_launch(apps, id, time::now_ms()));
+        return super::organizer::app_sets::launch_tile(app, &set);
+    }
     let entry = match items::launchable(&app.apps.borrow(), id) {
         Ok(e) => e.clone(),
         Err(e) => {
@@ -586,7 +595,7 @@ fn launch_item(app: &Rc<App>, id: &str) {
 }
 
 fn edit(app: &Rc<App>, id: &str) {
-    let rename = find(&app.apps.borrow(), id).is_some_and(|e| is_island(e) || e.str("type") == Some("stored"));
+    let rename = find(&app.apps.borrow(), id).is_some_and(|e| is_island(e) || matches!(e.str("type"), Some("stored" | super::organizer::app_sets::TILE_TYPE)));
     if rename {
         modals::rename(app, id);
     } else {

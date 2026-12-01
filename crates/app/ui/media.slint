@@ -24,11 +24,12 @@ export global MediaTheme {
 // icon / has-icon / info: the list view's (only filled while it's on).
 export struct MTile { nav: string, name: string, art: image, has-art: bool, available: bool, wide: bool, icon: image, has-icon: bool, info: string, initial: string }
 export struct MRow { title: string, wide: bool, tiles: [MTile] }
-export struct MPrompt { glyph: string, label: string }
+// A pad button drawn as its make draws it: `round` face buttons, `tint` their colour.
+export struct MPrompt { glyph: string, label: string, round: bool, tinted: bool, tint: color }
 export struct MGroup { folder: string, platform: string, warn: bool, count: string, launch: string, launch-warn: bool }
 export struct MItem { id: string, title: string, sub: string, selected: bool }
 export struct MColor { token: string, label: string, value: string, color: color, changed: bool }
-export struct MMap { action: string, label: string, button: string, capturing: bool }
+export struct MMap { action: string, label: string, button: string, capturing: bool, round: bool, tinted: bool, tint: color }
 export struct MFolder { name: string, on: bool }
 export struct MSlot { slot: string, label: string, hint: string, source: string, user: bool, art: image, has-art: bool, cover: bool }
 
@@ -97,8 +98,19 @@ export global MediaState {
     in property <bool> map-reset-enabled;
     in property <string> lib-type;
     in property <bool> lib-recursive;
-    // Home as a list with icons (Settings → Library).
-    in property <bool> list-view;
+    // Settings → Display: Home's layout (rows, grid or list) and the rest.
+    in property <string> layout: "rows";
+    in property <float> tile-scale: 1.0;
+    in property <string> tile-size: "Medium";
+    in property <bool> show-continue: true;
+    in property <bool> show-hero: true;
+    in property <bool> show-clock: true;
+    // Settings → Controller: whose button names and icons to show.
+    in property <string> pad-icons: "Xbox";
+    // Settings → Library's clean-up: counts, and the button waiting for a second press.
+    in property <int> lib-missing;
+    in property <int> lib-games;
+    in property <string> armed;
     // Settings → Library: the folders, in Home's order.
     in property <[string]> lib-folders;
 
@@ -414,6 +426,30 @@ export component MCheck inherits Nav {
     }
 }
 
+// A key or pad button as a small cap: face buttons round, in their make's colour.
+component PadGlyph inherits Rectangle {
+    in property <string> text;
+    in property <bool> round;
+    in property <bool> tinted;
+    in property <color> tint;
+    height: 26px;
+    width: root.round ? 26px : max(28px, g.preferred-width + 16px);
+    border-radius: root.round ? 13px : 6px;
+    background: MediaTheme.raised;
+    border-width: root.round ? 2px : 0px;
+    border-color: root.tinted ? root.tint : MediaTheme.border;
+    g := Text {
+        text: root.text;
+        color: root.tinted ? root.tint : MediaTheme.text;
+        font-size: 14px;
+        font-weight: 700;
+        // The PlayStation shapes are in Segoe UI Symbol.
+        font-family: root.round ? "Segoe UI Symbol" : "Segoe UI";
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
 component Muted inherits Text {
     color: MediaTheme.muted;
     font-size: 16px;
@@ -528,7 +564,7 @@ component TopBar inherits Rectangle {
             MButton { nav-id: "top:settings"; text: "⚙"; font-size: 20px; font-family: "Segoe UI Symbol"; accessible-label: "Settings"; }
             MButton { nav-id: "top:exit"; text: "Exit"; }
         }
-        Text {
+        if MediaState.show-clock: Text {
             text: MediaState.clock;
             color: MediaTheme.muted;
             min-width: 56px;
@@ -543,8 +579,8 @@ component TopBar inherits Rectangle {
 component TileView inherits Nav {
     in property <MTile> tile;
     // The focused tile grows a little and shows the accent, as 1.2's did.
-    width: tile.wide ? 220px : 150px;
-    height: tile.wide ? 124px : 210px;
+    width: (tile.wide ? 220px : 150px) * MediaState.tile-scale;
+    height: (tile.wide ? 124px : 210px) * MediaState.tile-scale;
     border-radius: 10px;
     ring-gap: 4px;
     ring: 4px;
@@ -649,10 +685,10 @@ component GameRow inherits Nav {
 component Strip inherits Rectangle {
     in property <[MTile]> tiles;
     in property <bool> wide;
-    property <length> tile-w: wide ? 220px : 150px;
+    property <length> tile-w: (wide ? 220px : 150px) * MediaState.tile-scale;
     property <length> gap: 18px;
     property <length> pad: 18px;
-    height: (wide ? 124px : 210px) + 2 * pad;
+    height: (wide ? 124px : 210px) * MediaState.tile-scale + 2 * pad;
     function reveal(x: length, w: length) {
         if x + fl.content-x < root.pad {
             fl.content-x = min(0px, root.pad - x);
@@ -678,9 +714,27 @@ component Strip inherits Rectangle {
     }
 }
 
+// One row of tiles wrapped onto as many lines as it needs (the Grid layout).
+component Wrap inherits Rectangle {
+    in property <[MTile]> tiles;
+    in property <bool> wide;
+    property <length> tile-w: (wide ? 220px : 150px) * MediaState.tile-scale;
+    property <length> tile-h: (wide ? 124px : 210px) * MediaState.tile-scale;
+    property <length> gap: 18px;
+    property <length> pad: 18px;
+    property <int> per-row: max(1, floor((root.width + root.gap) / (root.tile-w + root.gap)));
+    height: ceil(root.tiles.length / root.per-row) * (root.tile-h + root.gap) - root.gap + 2 * root.pad;
+    for t[i] in root.tiles: TileView {
+        x: mod(i, root.per-row) * (root.tile-w + root.gap);
+        y: root.pad + floor(i / root.per-row) * (root.tile-h + root.gap);
+        tile: t;
+        nav-id: t.nav;
+    }
+}
+
 component Home inherits Page {
     // The focused game's title: its logo big, or its name, over its banner.
-    if !MediaState.empty: VerticalLayout {
+    if !MediaState.empty && MediaState.show-hero: VerticalLayout {
         spacing: 10px;
         padding-top: 24px;
         padding-bottom: 32px;
@@ -724,11 +778,15 @@ component Home inherits Page {
             spacing: 0px;
             padding-bottom: 6px;
             H2 { text: row.title; }
-            if !MediaState.list-view: Strip {
+            if MediaState.layout == "rows": Strip {
                 tiles: row.tiles;
                 wide: row.wide;
             }
-            if MediaState.list-view: VerticalLayout {
+            if MediaState.layout == "grid": Wrap {
+                tiles: row.tiles;
+                wide: row.wide;
+            }
+            if MediaState.layout == "list": VerticalLayout {
                 padding-top: 8px;
                 spacing: 2px;
                 for t in row.tiles: GameRow { tile: t; nav-id: t.nav; }
@@ -1195,18 +1253,12 @@ component Controller inherits VerticalLayout {
                     HorizontalLayout {
                         horizontal-stretch: 1;
                         alignment: start;
-                        Rectangle {
+                        PadGlyph {
                             y: (parent.height - self.height) / 2;
-                            height: 26px;
-                            width: kb.preferred-width + 16px;
-                            border-radius: 6px;
-                            background: MediaTheme.raised;
-                            kb := Text {
-                                text: m.button;
-                                color: MediaTheme.text;
-                                font-size: 14px;
-                                font-weight: 700;
-                            }
+                            text: m.button;
+                            round: m.round;
+                            tinted: m.tinted;
+                            tint: m.tint;
                         }
                     }
                     MButton { nav-id: "map:" + m.action; text: "Change"; enabled: MediaState.maps-enabled; }
@@ -1227,6 +1279,13 @@ component Controller inherits VerticalLayout {
                 }
             }
             Small { text: "How far the stick must move before it counts. Raise it if the selection drifts on its own."; }
+            Labelled {
+                label: "Button icons";
+                HorizontalLayout {
+                    alignment: start;
+                    MSelect { nav-id: "pad:icons"; value: MediaState.pad-icons; options: ["Xbox", "PlayStation", "Nintendo"]; }
+                }
+            }
             if MediaState.capture-status != "": Text {
                 text: MediaState.capture-status;
                 color: MediaTheme.accent;
@@ -1238,6 +1297,52 @@ component Controller inherits VerticalLayout {
                 MButton { nav-id: "map:reset"; text: "Reset this controller to defaults"; enabled: MediaState.map-reset-enabled; }
             }
         }
+    }
+}
+
+component Display inherits VerticalLayout {
+    // One width for every control, so Up and Down go straight down the column
+    // (the focus prefers whatever's centred nearest).
+    property <length> control-w: 380px;
+    spacing: 4px;
+    H2 { text: "Display"; font-size: 22px; color: MediaTheme.text; }
+    Muted { text: "How Home looks. Changes show right away."; }
+    VerticalLayout {
+        padding-top: 16px;
+        spacing: 16px;
+        alignment: start;
+        Labelled {
+            label: "Layout: Rows scroll sideways, Grid wraps tiles onto lines, List shows icons and names";
+            HorizontalLayout {
+                alignment: start;
+                MSelect {
+                    nav-id: "disp:layout";
+                    width: root.control-w;
+                    value: MediaState.layout == "grid" ? "Grid" : MediaState.layout == "list" ? "List" : "Rows";
+                    options: ["Rows", "Grid", "List"];
+                }
+            }
+        }
+        Labelled {
+            label: "Tile size";
+            HorizontalLayout {
+                alignment: start;
+                MSelect { nav-id: "disp:size"; width: root.control-w; value: MediaState.tile-size; options: ["Small", "Medium", "Large"]; }
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            MCheck { nav-id: "disp:continue"; width: root.control-w; text: "Show the Continue row (recently played)"; checked: MediaState.show-continue; }
+        }
+        HorizontalLayout {
+            alignment: start;
+            MCheck { nav-id: "disp:hero"; width: root.control-w; text: "Show the big title and background art"; checked: MediaState.show-hero; }
+        }
+        HorizontalLayout {
+            alignment: start;
+            MCheck { nav-id: "disp:clock"; width: root.control-w; text: "Show the clock"; checked: MediaState.show-clock; }
+        }
+        Small { text: "List icons come from Customize art (Find Art Online fills them from SteamGridDB)."; }
     }
 }
 
@@ -1260,12 +1365,6 @@ component LibraryPrefs inherits VerticalLayout {
             alignment: start;
             MCheck { nav-id: "lib:recursive"; text: "Include subfolders"; checked: MediaState.lib-recursive; }
         }
-        H2 { text: "Home"; }
-        HorizontalLayout {
-            alignment: start;
-            MCheck { nav-id: "lib:list"; text: "Show games and videos as a list with icons"; checked: MediaState.list-view; }
-        }
-        Small { text: "Icons come from Customize art (Find Art Online fills them from SteamGridDB)."; }
         if MediaState.lib-folders.length > 0: H2 { text: "Folder order"; }
         if MediaState.lib-folders.length > 0: Small { text: "Folder rows on Home come in this order. Make folders in a game's Customize."; }
         for f[i] in MediaState.lib-folders: HorizontalLayout {
@@ -1274,6 +1373,27 @@ component LibraryPrefs inherits VerticalLayout {
             Text { text: f; width: 260px; font-size: 18px; color: MediaTheme.text; vertical-alignment: center; overflow: elide; }
             MButton { nav-id: "fo:up:" + f; text: "Move up"; enabled: i > 0; }
             MButton { nav-id: "fo:down:" + f; text: "Move down"; enabled: i < MediaState.lib-folders.length - 1; }
+        }
+        H2 { text: "Clean up"; }
+        Small { text: "Removing takes titles out of the library and deletes their art. The games and videos themselves stay on disk. Press the button twice to confirm."; }
+        HorizontalLayout {
+            alignment: start;
+            MButton {
+                nav-id: "clean:missing";
+                enabled: MediaState.lib-missing > 0;
+                danger: MediaState.armed == "missing";
+                text: MediaState.armed == "missing" ? "Press again to remove " + MediaState.lib-missing + " missing" : "Remove missing titles (" + MediaState.lib-missing + ")";
+            }
+        }
+        Small { text: "Missing titles show Not found: a rescan couldn't find their file. A drive that's unplugged makes its titles missing too."; }
+        HorizontalLayout {
+            alignment: start;
+            MButton {
+                nav-id: "clean:games";
+                enabled: MediaState.lib-games > 0;
+                danger: true;
+                text: MediaState.armed == "games" ? "Press again to remove all " + MediaState.lib-games + " games" : "Remove all games (" + MediaState.lib-games + ")";
+            }
         }
     }
 }
@@ -1297,6 +1417,7 @@ component Settings inherits Page {
             spacing: 8px;
             alignment: start;
             SectionButton { section: "profiles"; text: "Players and emulators"; }
+            SectionButton { section: "display"; text: "Display"; }
             SectionButton { section: "colors"; text: "Colors"; }
             SectionButton { section: "controller"; text: "Controller"; }
             SectionButton { section: "library"; text: "Library"; }
@@ -1305,6 +1426,7 @@ component Settings inherits Page {
             horizontal-stretch: 1;
             alignment: start;
             if MediaState.section == "profiles": Profiles { }
+            if MediaState.section == "display": Display { }
             if MediaState.section == "colors": Colors { }
             if MediaState.section == "controller": Controller { }
             if MediaState.section == "library": LibraryPrefs { }
@@ -1525,19 +1647,19 @@ export component MediaWindow inherits Window {
 
         // The focused item's banner behind the library, fading into the
         // background to the left (behind the title) and down (behind the rows).
-        if MediaState.screen != "running" && MediaState.screen != "customize": Image {
+        if MediaState.show-hero && MediaState.screen != "running" && MediaState.screen != "customize": Image {
             width: root.width;
             height: root.height;
             source: MediaState.backdrop;
             image-fit: cover;
             opacity: MediaState.screen == "home" ? 0.55 : 0.18;
         }
-        if MediaState.screen == "home": Rectangle {
+        if MediaState.show-hero && MediaState.screen == "home": Rectangle {
             width: root.width;
             height: root.height;
             background: @linear-gradient(90deg, MediaTheme.bg 0%, MediaTheme.bg.with-alpha(0.55) 45%, MediaTheme.bg.with-alpha(0) 100%);
         }
-        if MediaState.screen == "home": Rectangle {
+        if MediaState.show-hero && MediaState.screen == "home": Rectangle {
             width: root.width;
             height: root.height;
             background: @linear-gradient(180deg, MediaTheme.bg.with-alpha(0) 25%, MediaTheme.bg.with-alpha(0.85) 60%, MediaTheme.bg 100%);
@@ -1569,20 +1691,12 @@ export component MediaWindow inherits Window {
                     alignment: start;
                     for p in MediaState.prompts: HorizontalLayout {
                         spacing: 6px;
-                        Rectangle {
+                        PadGlyph {
                             y: (parent.height - self.height) / 2;
-                            height: 24px;
-                            width: max(28px, g.preferred-width + 16px);
-                            border-radius: 6px;
-                            background: MediaTheme.raised;
-                            g := Text {
-                                text: p.glyph;
-                                color: MediaTheme.text;
-                                font-size: 14px;
-                                font-weight: 700;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
+                            text: p.glyph;
+                            round: p.round;
+                            tinted: p.tinted;
+                            tint: p.tint;
                         }
                         Text {
                             text: p.label;

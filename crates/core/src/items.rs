@@ -523,7 +523,7 @@ pub fn record_launch(apps: &mut [Entry], id: &str, now: i64) {
 /// missing. `fixed` in 1.2.2's reply is how many `apply_icon` calls return true.
 pub fn detect_missing_icons(apps: &[Entry], icon_exists: impl Fn(&str) -> bool) -> Vec<IconTask> {
     apps.iter()
-        .filter(|e| e.str("kind") == Some("app") && e.truthy("target") && e.str("type") != Some("stored"))
+        .filter(|e| e.str("kind") == Some("app") && e.truthy("target") && !matches!(e.str("type"), Some("stored" | "appset")))
         .filter(|e| !e.str("iconPath").is_some_and(|p| !p.is_empty() && icon_exists(p)))
         .filter_map(|e| Some(icon_task(e.str("id")?, e)))
         .collect()

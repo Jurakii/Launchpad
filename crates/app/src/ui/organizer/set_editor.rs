@@ -8,6 +8,9 @@ use crate::win::hotkey;
 use launchpad_core::ids::new_uuid;
 use launchpad_core::organizer::app_sets::{self, AppSet, Slot};
 use launchpad_core::organizer::layouts as core_layouts;
+use launchpad_core::organizer::scenes as core_scenes;
+use launchpad_core::store::Entry;
+use launchpad_core::time;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -22,6 +25,8 @@ struct State {
     layout_ids: Vec<Option<String>>,
     zone_ids: Vec<String>,
     addable: Vec<String>,
+    /// The open apps offered, as (program, name).
+    open_apps: Vec<(String, String)>,
     /// Waiting for the keys of the set's hotkey.
     capturing: bool,
 }
@@ -65,7 +70,10 @@ pub fn push(app: &App) {
     let layout = current.as_ref().and_then(|c| layouts.iter().find(|l| Some(&l.id) == c.layout.as_ref()));
     let zones: Vec<(String, String)> = layout.map_or(vec![], |l| l.zones.iter().enumerate().map(|(i, z)| (z.id.clone(), if z.name.is_empty() { format!("Zone {}", i + 1) } else { z.name.clone() })).collect());
     let apps = app.apps.borrow();
-    let name_of = |item: &str| apps.iter().find(|e| e.str("id") == Some(item)).and_then(|e| e.str("name")).unwrap_or("(removed from the grid)").to_owned();
+    let name_of = |s: &Slot| match &s.path {
+        Some(p) => s.name.clone().unwrap_or_else(|| p.clone()),
+        None => apps.iter().find(|e| e.str("id") == Some(s.item.as_str())).and_then(|e| e.str("name")).unwrap_or("(removed from the grid)").to_owned(),
+    };
     let addable: Vec<(String, String)> = apps.iter().filter(|e| e.str("kind") == Some("app")).map(|e| (e.str("id").unwrap_or("").to_owned(), e.str("name").unwrap_or("").to_owned())).collect();
 
     g.set_as_names(strings(sets.iter().map(|x| x.name.clone()).collect()));
@@ -76,9 +84,9 @@ pub fn push(app: &App) {
     g.set_as_zones(strings(zones.iter().map(|z| z.1.clone()).collect()));
     let rows: Vec<SetAppRow> = current
         .as_ref()
-        .map_or(vec![], |c| c.slots.iter().map(|s| SetAppRow { name: name_of(&s.item).into(), zone: s.zone.as_ref().and_then(|z| zones.iter().position(|x| &x.0 == z)).map_or(-1, |i| i as i32) }).collect());
+        .map_or(vec![], |c| c.slots.iter().map(|s| SetAppRow { name: name_of(s).into(), zone: s.zone.as_ref().and_then(|z| zones.iter().position(|x| &x.0 == z)).map_or(-1, |i| i as i32) }).collect());
     g.set_as_rows(ModelRc::new(VecModel::from(rows)));
-    let names_in = |zone: &str| current.as_ref().map_or(vec![], |c| c.slots.iter().filter(|s| s.zone.as_deref() == Some(zone)).map(|s| name_of(&s.item)).collect::<Vec<_>>());
+    let names_in = |zone: &str| current.as_ref().map_or(vec![], |c| c.slots.iter().filter(|s| s.zone.as_deref() == Some(zone)).map(name_of).collect::<Vec<_>>());
     let cells: Vec<LayoutCell> = layout.map_or(vec![], |l| {
         l.zones
             .iter()
@@ -92,14 +100,77 @@ pub fn push(app: &App) {
     g.set_as_preview(LayoutRow { cols: layout.map_or(1, |l| l.cols), rows: layout.map_or(1, |l| l.rows), zones: ModelRc::new(VecModel::from(cells)), ..Default::default() });
     g.set_as_hotkey(current.as_ref().and_then(|c| c.hotkey.as_deref()).map(format_accel).unwrap_or_default().into());
     g.set_as_capturing(st(|s| s.capturing));
-    g.set_as_addable(strings(std::iter::once("Add an app from your grid…".to_owned()).chain(addable.iter().map(|a| a.1.clone())).collect()));
+    g.set_as_addable(strings(std::iter::once("From your grid…".to_owned()).chain(addable.iter().map(|a| a.1.clone())).collect()));
+    let open_apps = open_apps();
+    g.set_as_open_apps(strings(std::iter::once("Open right now…".to_owned()).chain(open_apps.iter().map(|a| a.1.clone())).collect()));
+    let on_desktop = current.as_ref().is_some_and(|c| apps.iter().any(|e| runner::tile_set(e).as_deref() == Some(c.id.as_str())));
+    g.set_as_on_desktop(on_desktop);
     st(|s| {
         s.current = current.map(|c| c.id);
         s.set_ids = sets.into_iter().map(|x| x.id).collect();
         s.layout_ids = std::iter::once(None).chain(layouts.iter().map(|l| Some(l.id.clone()))).collect();
         s.zone_ids = zones.into_iter().map(|z| z.0).collect();
         s.addable = addable.into_iter().map(|a| a.0).collect();
+        s.open_apps = open_apps;
     });
+}
+
+/// The apps with a window open now, one per program, Launchpad left out.
+fn open_apps() -> Vec<(String, String)> {
+    let own = std::env::current_exe().ok().map(|p| core_scenes::exe_key(&p.to_string_lossy()));
+    let mut out: Vec<(String, String)> = Vec::new();
+    for w in crate::win::windowmgr::windows() {
+        let Some(exe) = w.exe.filter(|e| !e.is_empty()) else { continue };
+        let key = core_scenes::exe_key(&exe);
+        // Store apps all run in this host, which can't be started on its own.
+        if Some(&key) == own.as_ref() || key.ends_with(r"\applicationframehost.exe") || out.iter().any(|(e, _)| core_scenes::exe_key(e) == key) {
+            continue;
+        }
+        let name = app_sets::app_name(&exe, &w.title);
+        out.push((exe, name));
+    }
+    out.sort_by_key(|a| a.1.to_lowercase());
+    out
+}
+
+/// Puts a tile that launches the set on the desktop (the top level of the grid).
+fn add_to_desktop(app: &Rc<App>) {
+    let Some(id) = st(|s| s.current.clone()) else { return };
+    let Some(set) = app_sets::load(&app.data_dir).into_iter().find(|x| x.id == id) else { return push(app) };
+    let r = app.mutate(|apps| {
+        let mut entry = Entry::from_value(serde_json::json!({
+            "id": new_uuid(), "kind": "app", "name": set.name, "type": runner::TILE_TYPE, "target": set.id,
+            "parentId": null, "pinned": false, "createdAt": time::now_ms(), "lastLaunched": null, "launchCount": 0,
+            "color": null, "iconPath": null, "iconIsCustom": false,
+        }))
+        .expect("an object");
+        launchpad_core::layout::place_free(apps, &mut entry, None);
+        apps.push(entry);
+        Ok(())
+    });
+    match r {
+        Ok(()) => app.notify("App set", &format!("\"{}\" is on your desktop. Click it to launch the set.", set.name)),
+        Err(e) => modals::alert(app, &e.to_string()),
+    }
+    push(app);
+}
+
+/// The set's desktop tiles follow its name, and go with it.
+fn sync_tiles(app: &Rc<App>, id: &str, name: Option<&str>) {
+    let has = app.apps.borrow().iter().any(|e| runner::tile_set(e).as_deref() == Some(id));
+    if !has {
+        return;
+    }
+    let r = app.mutate(|apps| {
+        match name {
+            Some(n) => apps.iter_mut().filter(|e| runner::tile_set(e).as_deref() == Some(id)).for_each(|e| e.set("name", n)),
+            None => apps.retain(|e| runner::tile_set(e).as_deref() != Some(id)),
+        }
+        Ok(())
+    });
+    if let Err(e) = r {
+        modals::alert(app, &e.to_string());
+    }
 }
 
 /// Changes the set shown and saves it.
@@ -126,9 +197,10 @@ fn new_set(app: &Rc<App>) {
 fn delete(app: &Rc<App>) {
     let Some(id) = st(|s| s.current.clone()) else { return };
     let Some(name) = app_sets::load(&app.data_dir).into_iter().find(|x| x.id == id).map(|x| x.name) else { return };
-    modals::confirm(app, &format!("Delete the app set \"{name}\"? Its apps stay on your grid."), "Delete", true, move |app| {
-        if let Err(e) = app_sets::remove(&app.data_dir, &id) {
-            modals::alert(app, &e.to_string());
+    modals::confirm(app, &format!("Delete the app set \"{name}\"? Its apps stay on your grid; its desktop tile goes."), "Delete", true, move |app| {
+        match app_sets::remove(&app.data_dir, &id) {
+            Ok(_) => sync_tiles(app, &id, None),
+            Err(e) => modals::alert(app, &e.to_string()),
         }
         st(|s| s.current = None);
         // Hotkey ids follow the order.
@@ -230,7 +302,13 @@ pub fn bind(w: &MainWindow) {
     g.on_as_delete(|| crate::ui::later(delete));
     g.on_as_rename(|t| {
         let t = t.to_string();
-        crate::ui::later(move |app| edit(app, |set, _| set.name = t));
+        crate::ui::later(move |app| {
+            edit(app, |set, _| set.name = t);
+            // The name as saved (trimmed), or unchanged if refused.
+            if let Some(set) = st(|s| s.current.clone()).and_then(|id| app_sets::load(&app.data_dir).into_iter().find(|x| x.id == id)) {
+                sync_tiles(app, &set.id, Some(&set.name));
+            }
+        });
     });
     g.on_as_layout_picked(|i| {
         crate::ui::later(move |app| {
@@ -264,11 +342,23 @@ pub fn bind(w: &MainWindow) {
                 // The list starts with its "Add an app…" prompt.
                 if let Some(item) = s.addable.get((i as usize).wrapping_sub(1)) {
                     let zone = app_sets::free_zone(set, &s.zone_ids);
-                    set.slots.push(Slot { item: item.clone(), zone });
+                    set.slots.push(Slot { item: item.clone(), zone, ..Default::default() });
                 }
             })
         })
     });
+    g.on_as_add_open(|i| {
+        crate::ui::later(move |app| {
+            edit(app, |set, s| {
+                // The list starts with its "Open right now…" prompt.
+                if let Some((exe, name)) = s.open_apps.get((i as usize).wrapping_sub(1)) {
+                    let zone = app_sets::free_zone(set, &s.zone_ids);
+                    set.slots.push(Slot { zone, path: Some(exe.clone()), name: Some(name.clone()), ..Default::default() });
+                }
+            })
+        })
+    });
+    g.on_as_add_desktop(|| crate::ui::later(add_to_desktop));
     g.on_as_launch(|| crate::ui::later(launch));
     g.on_as_move(|d| crate::ui::later(move |app| move_set(app, d)));
     g.on_as_hotkey_capture(|| {
@@ -307,7 +397,11 @@ mod tests {
     #[test]
     fn a_new_layout_keeps_zones_it_has_and_fills_the_rest_in_order() {
         let mut set = AppSet {
-            slots: vec![Slot { item: "a".into(), zone: Some("right".into()) }, Slot { item: "b".into(), zone: Some("gone".into()) }, Slot { item: "c".into(), zone: None }],
+            slots: vec![
+                Slot { item: "a".into(), zone: Some("right".into()), ..Default::default() },
+                Slot { item: "b".into(), zone: Some("gone".into()), ..Default::default() },
+                Slot { item: "c".into(), ..Default::default() },
+            ],
             ..Default::default()
         };
         let zones: Vec<String> = ["left", "center", "right"].map(String::from).to_vec();

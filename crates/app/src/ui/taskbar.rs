@@ -236,6 +236,11 @@ fn open_item(app: &Rc<App>, id: &str) {
 
 /// launchApp: off the UI thread, then recorded for Recent.
 pub fn launch_app(app: &Rc<App>, id: &str) {
+    // Bound first, so the list isn't borrowed while the set launches.
+    let set = app.apps.borrow().iter().find(|e| e.str("id") == Some(id)).and_then(super::organizer::app_sets::tile_set);
+    if let Some(set) = set {
+        return super::organizer::app_sets::launch_tile(app, &set);
+    }
     let entry = match items::launchable(&app.apps.borrow(), id) {
         Ok(e) => e.clone(),
         Err(e) => return modals::alert(app, &format!("Couldn't launch:\n{e}")),

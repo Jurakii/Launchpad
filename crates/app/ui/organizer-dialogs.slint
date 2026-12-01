@@ -67,8 +67,14 @@ export global OrganizerState {
     in-out property <int> as-layout;
     in property <[string]> as-zones;
     in property <[SetAppRow]> as-rows;
-    // "Add an app…" first, then the grid's apps.
+    // "From your grid…" first, then the grid's apps.
     in property <[string]> as-addable;
+    // "Open right now…" first, then the apps with a window open.
+    in property <[string]> as-open-apps;
+    // The set has a tile on the desktop already.
+    in property <bool> as-on-desktop;
+    callback as-add-open(int);
+    callback as-add-desktop();
     callback as-pick(int);
     callback as-new();
     callback as-delete();
@@ -391,6 +397,34 @@ component SetPreview inherits Rectangle {
     }
 }
 
+// A numbered step of the app set editor.
+component Step inherits HorizontalLayout {
+    in property <string> n;
+    in property <string> text;
+    spacing: 8px;
+    padding-top: 4px;
+    Rectangle {
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: Theme.accent;
+        Text { text: root.n; font-size: 11px; font-weight: 700; color: #fff; }
+    }
+    Text { text: root.text; font-size: 14px; font-weight: 600; color: Theme.text; vertical-alignment: center; }
+}
+
+// A drop-down that adds what's picked and goes back to its prompt.
+component AddPicker inherits ComboBox {
+    callback add(int);
+    current-index: 0;
+    selected => {
+        if self.current-index > 0 { root.add(self.current-index); }
+        self.current-index = 0;
+        // Setting the index alone leaves the picked name showing.
+        self.current-value = self.model[0];
+    }
+}
+
 component AppSetsModal inherits FocusScope {
     // The hotkey capture sees keys before the name field does.
     capture-key-pressed(e) => {
@@ -410,30 +444,40 @@ component AppSetsModal inherits FocusScope {
     init => { self.focus(); }
 
     Overlay {
-        card-width: 600px;
+        card-width: 620px;
         backdrop-clicked => { OrganizerState.as-close(); }
         VerticalLayout {
-            spacing: 12px;
+            spacing: 10px;
             Heading { text: "App sets"; }
             Text {
-                text: "Apps from your grid that open together with one click, each in its own zone of a layout on your main display. Launch a set from the scenes button on the organizer panel.";
+                text: "An app set opens several apps at once and puts each one where you want it: a workspace you start with one click.";
                 font-size: 12px;
                 color: Theme.muted;
                 wrap: word-wrap;
             }
-            HorizontalLayout {
+            // No sets yet: how they work, and one button to start.
+            if OrganizerState.as-names.length == 0: VerticalLayout {
+                spacing: 10px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                Text {
+                    text: "How it works:\n1. Make a set and give it a name.\n2. Add apps from your grid, or pick from the apps open right now.\n3. Optionally pick a layout, and the zone each app goes in.\n4. Launch it from its desktop tile, a hotkey, or the organizer panel's scenes button.";
+                    font-size: 13px;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    LpButton { text: "Make your first app set"; primary: true; clicked => { OrganizerState.as-new(); } }
+                }
+            }
+            if OrganizerState.as-names.length > 0: HorizontalLayout {
                 spacing: 8px;
-                if OrganizerState.as-names.length > 0: ComboBox {
+                ComboBox {
                     horizontal-stretch: 1;
                     model: OrganizerState.as-names;
                     current-index <=> OrganizerState.as-current;
                     selected => { OrganizerState.as-pick(self.current-index); }
-                }
-                if OrganizerState.as-names.length == 0: Text {
-                    horizontal-stretch: 1;
-                    text: "No app sets yet.";
-                    color: Theme.muted;
-                    vertical-alignment: center;
                 }
                 if OrganizerState.as-names.length > 1: LpButton { text: "Move up"; enabled: OrganizerState.as-current > 0; clicked => { OrganizerState.as-move(-1); } }
                 if OrganizerState.as-names.length > 1: LpButton { text: "Move down"; enabled: OrganizerState.as-current < OrganizerState.as-names.length - 1; clicked => { OrganizerState.as-move(1); } }
@@ -441,28 +485,22 @@ component AppSetsModal inherits FocusScope {
                 if OrganizerState.as-current >= 0: LpButton { text: "Delete"; danger: true; clicked => { OrganizerState.as-delete(); } }
             }
             if OrganizerState.as-current >= 0: VerticalLayout {
-                spacing: 10px;
-                Caption { text: "Name"; }
+                spacing: 8px;
+                Step { n: "1"; text: "Name"; }
                 LineEdit {
                     text: OrganizerState.as-name;
                     accepted => { OrganizerState.as-rename(self.text); }
                     changed has-focus => { if !self.has-focus && self.text != OrganizerState.as-name { OrganizerState.as-rename(self.text); } }
                 }
-                Caption { text: "Layout"; }
-                ComboBox {
-                    model: OrganizerState.as-layouts;
-                    current-index <=> OrganizerState.as-layout;
-                    selected => { OrganizerState.as-layout-picked(self.current-index); }
-                }
-                if OrganizerState.as-layout > 0: SetPreview { }
-                Caption { text: OrganizerState.as-layout > 0 ? "Apps, and the zone each one goes in" : "Apps"; }
+                Step { n: "2"; text: "Apps"; }
                 if OrganizerState.as-rows.length == 0: Text {
-                    text: "No apps yet. Add some from your grid below.";
-                    font-size: 13px;
+                    text: "No apps yet. Add them with the two lists below: apps on your grid, or apps you have open right now.";
+                    font-size: 12px;
                     color: Theme.muted;
+                    wrap: word-wrap;
                 }
                 ScrollView {
-                    height: min(rows.preferred-height, 260px);
+                    height: min(rows.preferred-height, 200px);
                     content-height: rows.preferred-height;
                     rows := VerticalLayout {
                         spacing: 6px;
@@ -479,40 +517,54 @@ component AppSetsModal inherits FocusScope {
                         }
                     }
                 }
-                ComboBox {
-                    model: OrganizerState.as-addable;
-                    current-index: 0;
-                    selected => {
-                        if self.current-index > 0 { OrganizerState.as-add(self.current-index); }
-                        self.current-index = 0;
-                        // Setting the index alone leaves the picked name showing.
-                        self.current-value = OrganizerState.as-addable[0];
-                    }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Caption { text: "Add:"; vertical-alignment: center; }
+                    AddPicker { horizontal-stretch: 1; model: OrganizerState.as-addable; add(i) => { OrganizerState.as-add(i); } }
+                    AddPicker { horizontal-stretch: 1; model: OrganizerState.as-open-apps; add(i) => { OrganizerState.as-add-open(i); } }
                 }
-                Caption { text: "Hotkey"; }
+                Step { n: "3"; text: "Where they go (optional)"; }
+                ComboBox {
+                    model: OrganizerState.as-layouts;
+                    current-index <=> OrganizerState.as-layout;
+                    selected => { OrganizerState.as-layout-picked(self.current-index); }
+                }
+                if OrganizerState.as-layout > 0: SetPreview { }
+                if OrganizerState.as-layout > 0: Text {
+                    text: "Pick each app's zone next to it in the list above.";
+                    font-size: 12px;
+                    color: Theme.muted;
+                }
+                Step { n: "4"; text: "Launch it"; }
                 HorizontalLayout {
                     spacing: 8px;
                     alignment: start;
                     LpButton {
+                        text: OrganizerState.as-on-desktop ? "On your desktop" : "Add to desktop";
+                        enabled: !OrganizerState.as-on-desktop;
+                        clicked => { OrganizerState.as-add-desktop(); }
+                    }
+                    LpButton {
                         min-w: 120px;
                         active: OrganizerState.as-capturing;
-                        text: OrganizerState.as-capturing ? "Press keys… (Esc to cancel)" : OrganizerState.as-hotkey != "" ? OrganizerState.as-hotkey : "Set a hotkey";
+                        text: OrganizerState.as-capturing ? "Press keys… (Esc to cancel)" : OrganizerState.as-hotkey != "" ? "Hotkey: " + OrganizerState.as-hotkey : "Set a hotkey";
                         clicked => {
                             root.focus();
                             OrganizerState.as-hotkey-capture();
                         }
                     }
-                    if OrganizerState.as-hotkey != "" && !OrganizerState.as-capturing: LpButton { text: "Clear"; clicked => { OrganizerState.as-hotkey-clear(); } }
+                    if OrganizerState.as-hotkey != "" && !OrganizerState.as-capturing: LpButton { text: "Clear hotkey"; clicked => { OrganizerState.as-hotkey-clear(); } }
                 }
                 Text {
-                    text: "Launches the set from any app.";
+                    text: "A desktop tile launches the set with one click; a hotkey works from any app. The organizer panel's scenes button lists every set too.";
                     font-size: 12px;
                     color: Theme.muted;
+                    wrap: word-wrap;
                 }
             }
             HorizontalLayout {
                 spacing: 8px;
-                if OrganizerState.as-current >= 0 && OrganizerState.as-rows.length > 0: LpButton { text: "Launch"; primary: true; clicked => { OrganizerState.as-launch(); } }
+                if OrganizerState.as-current >= 0 && OrganizerState.as-rows.length > 0: LpButton { text: "Launch now"; primary: true; clicked => { OrganizerState.as-launch(); } }
                 Rectangle { horizontal-stretch: 1; }
                 LpButton { text: "Close"; clicked => { OrganizerState.as-close(); } }
             }

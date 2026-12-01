@@ -15,11 +15,15 @@ pub const KEY: &str = "appSets";
 const MAX_SETS: usize = 100;
 const MAX_SLOTS: usize = 32;
 
-/// One app of a set: an item of apps.json, and the zone of the set's layout it goes in.
+/// One app of a set: an item of apps.json (`item`), or a program added
+/// from the apps open at the time (`path`, shown as `name`), and the zone
+/// of the set's layout it goes in.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Slot {
     pub item: String,
     pub zone: Option<String>,
+    pub path: Option<String>,
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -44,13 +48,24 @@ impl AppSet {
             id: text(v, "id")?,
             name: clean_name(&text(v, "name").unwrap_or_default()),
             layout: text(v, "layout"),
-            slots: slots.filter_map(|s| Some(Slot { item: text(s, "item")?, zone: text(s, "zone") })).take(MAX_SLOTS).collect(),
+            slots: slots
+                .map(|s| Slot { item: text(s, "item").unwrap_or_default(), zone: text(s, "zone"), path: text(s, "path"), name: text(s, "name") })
+                .filter(|s| !s.item.is_empty() || s.path.is_some())
+                .take(MAX_SLOTS)
+                .collect(),
             hotkey: text(v, "hotkey"),
         })
     }
 
     pub fn to_value(&self) -> Value {
-        let apps: Vec<Value> = self.slots.iter().map(|s| json!({ "item": s.item, "zone": s.zone })).collect();
+        let apps: Vec<Value> = self
+            .slots
+            .iter()
+            .map(|s| match &s.path {
+                Some(p) => json!({ "path": p, "name": s.name, "zone": s.zone }),
+                None => json!({ "item": s.item, "zone": s.zone }),
+            })
+            .collect();
         let mut v = json!({ "id": self.id, "name": self.name, "layout": self.layout, "apps": apps });
         if let Some(h) = &self.hotkey {
             v["hotkey"] = h.as_str().into();
@@ -117,6 +132,17 @@ pub fn move_set(dir: &Path, id: &str, delta: i32) -> Result<Vec<AppSet>> {
         }
         Ok(())
     })
+}
+
+/// A name for an open app, from its window title ("notes.txt - Notepad" →
+/// "Notepad"), else its program's file name.
+pub fn app_name(exe: &str, title: &str) -> String {
+    let title = title.trim();
+    // The part after the last separator, of either kind.
+    let last = [" - ", " — "].iter().filter_map(|sep| title.rsplit_once(sep)).map(|(_, t)| t.trim()).min_by_key(|t| t.len());
+    let name = last.or(Some(title)).filter(|t| !t.is_empty() && t.chars().count() <= 40);
+    let stem = Path::new(exe).file_stem().and_then(|s| s.to_str()).unwrap_or(exe);
+    clean_name(name.unwrap_or(stem))
 }
 
 /// The first of `zones` no slot uses yet (for an app just added), else the first.
@@ -215,7 +241,11 @@ mod tests {
             id: "s1".into(),
             name: "  Work  ".into(),
             layout: Some("thirds".into()),
-            slots: vec![Slot { item: "a".into(), zone: Some("left".into()) }, Slot { item: "b".into(), zone: None }],
+            slots: vec![
+                Slot { item: "a".into(), zone: Some("left".into()), ..Default::default() },
+                Slot { item: "b".into(), ..Default::default() },
+                Slot { path: Some(CODE.into()), name: Some("Code".into()), ..Default::default() },
+            ],
             hotkey: None,
         };
         assert_eq!(save(dir.path(), &set).unwrap()[0].name, "Work");
@@ -245,9 +275,18 @@ mod tests {
     }
 
     #[test]
+    fn open_apps_are_named_from_their_title() {
+        assert_eq!(app_name(r"C:\w\notepad.exe", "notes.txt - Notepad"), "Notepad");
+        assert_eq!(app_name(FX, "Docs — Mozilla Firefox"), "Mozilla Firefox");
+        assert_eq!(app_name(CODE, "a - b - Visual Studio Code"), "Visual Studio Code");
+        assert_eq!(app_name(r"C:\x\calc.exe", "Calculator"), "Calculator");
+        assert_eq!(app_name(FX, ""), "firefox");
+    }
+
+    #[test]
     fn free_zone_skips_used_ones() {
         let zones: Vec<String> = ["l", "c", "r"].map(String::from).to_vec();
-        let set = AppSet { slots: vec![Slot { item: "a".into(), zone: Some("l".into()) }], ..Default::default() };
+        let set = AppSet { slots: vec![Slot { item: "a".into(), zone: Some("l".into()), ..Default::default() }], ..Default::default() };
         assert_eq!(free_zone(&set, &zones).as_deref(), Some("c"));
     }
 }

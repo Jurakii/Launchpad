@@ -1,7 +1,11 @@
-//! Media's Settings: players and emulators (profiles.json), colours (ui.json's
+//! Media's Settings: players and emulators (profiles.json), how Home looks
+//! (ui.json's launchpad-media-* display keys), colours (ui.json's
 //! launchpad-media-colors), the controller (settings.json's `controller`) and
-//! the library defaults (ui.json's launchpad-media-library-defaults).
-use super::{active_mapping, active_pad, apply_theme, bump, button_name, mapping_for, md, render_prompts, set_focus, show_screen, st, toast, App, Capture, Media, LIBRARY_DEFAULTS_KEY};
+//! the library defaults and clean-up (ui.json's launchpad-media-library-defaults).
+use super::{
+    active_mapping, active_pad, apply_theme, bump, button_look, button_name, hidden, layout, mapping_for, md, render_prompts, set_focus, show_screen, st, tile_size, toast, App, Capture, Media,
+    HIDE_CLOCK_KEY, HIDE_CONTINUE_KEY, HIDE_HERO_KEY, LAYOUTS, LAYOUT_KEY, LIBRARY_DEFAULTS_KEY, LIST_VIEW_KEY, PAD_ICONS_KEY, PAD_STYLES, TILE_SIZES, TILE_SIZE_KEY,
+};
 use crate::ui::{MColor, MItem, MMap};
 use crate::win::dialogs;
 use launchpad_core::media::controller;
@@ -15,7 +19,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
-const SECTIONS: [&str; 4] = ["profiles", "colors", "controller", "library"];
+const SECTIONS: [&str; 5] = ["profiles", "display", "colors", "controller", "library"];
 const ACTIONS: [(&str, &str); 13] = [
     ("select", "Select or launch"),
     ("back", "Back"),
@@ -54,7 +58,7 @@ pub fn open(app: &Rc<App>, section: Option<&'static str>) {
 /// LB / RB on Settings, wrapping at the ends like Home's tabs.
 pub fn switch_section(app: &Rc<App>, step: i32) {
     let i = md(|m| SECTIONS.iter().position(|s| *s == m.section).unwrap_or(0) as i32).unwrap_or(0);
-    show_section(app, SECTIONS[(i + step).rem_euclid(4) as usize]);
+    show_section(app, SECTIONS[(i + step).rem_euclid(SECTIONS.len() as i32) as usize]);
 }
 
 fn show_section(app: &Rc<App>, section: &'static str) {
@@ -83,6 +87,8 @@ fn show_section(app: &Rc<App>, section: &'static str) {
             render_controller();
         }
         "colors" => render_colors(app),
+        // Home already holds the display settings (render_home).
+        "display" => md(bump).unwrap_or(()),
         _ => render_library(app),
     }
     if md(|m| m.screen == "settings").unwrap_or(false) {
@@ -175,11 +181,22 @@ pub fn activate(app: &Rc<App>, kind: &str, rest: &str) {
             render_library(app);
             super::render_home(app);
         }
-        ("lib", "list") => {
-            app.set_pref(super::LIST_VIEW_KEY, (!super::list_view(app)).then_some("1"));
-            render_library(app);
+        // A on a dropdown steps to its next option.
+        ("disp", "layout") => pick(app, "disp", "layout", (LAYOUTS.iter().position(|l| *l == layout(app)).unwrap_or(0) + 1) % LAYOUTS.len()),
+        ("disp", "size") => pick(app, "disp", "size", (tile_size(app) + 1) % TILE_SIZES.len()),
+        ("disp", what) => {
+            let key = match what {
+                "continue" => HIDE_CONTINUE_KEY,
+                "hero" => HIDE_HERO_KEY,
+                "clock" => HIDE_CLOCK_KEY,
+                _ => return,
+            };
+            app.set_pref(key, (!hidden(app, key)).then_some("1"));
             super::render_home(app);
         }
+        ("pad", "icons") => pick(app, "pad", "icons", (md(|m| m.pad_style).unwrap_or(0) + 1) % PAD_STYLES.len()),
+        ("clean", "missing") => clean_up(app, "missing"),
+        ("clean", "games") => clean_up(app, "games"),
         _ => {}
     }
 }
@@ -198,6 +215,23 @@ pub fn pick(app: &Rc<App>, kind: &str, rest: &str, i: usize) {
         ("lib", "type") => {
             let (_, r) = library_defaults(app);
             save_library_defaults(app, if i == 1 { "videos" } else { "games" }, r);
+        }
+        ("disp", "layout") => {
+            // LAYOUT_KEY replaces 1.3.4's list-view switch.
+            app.set_pref(LIST_VIEW_KEY, None);
+            app.set_pref(LAYOUT_KEY, Some(LAYOUTS[i.min(LAYOUTS.len() - 1)]));
+            super::render_home(app);
+        }
+        ("disp", "size") => {
+            app.set_pref(TILE_SIZE_KEY, Some(TILE_SIZES[i.min(TILE_SIZES.len() - 1)].0));
+            super::render_home(app);
+        }
+        ("pad", "icons") => {
+            let i = i.min(PAD_STYLES.len() - 1);
+            app.set_pref(PAD_ICONS_KEY, Some(PAD_STYLES[i].0));
+            md(|m| m.pad_style = i);
+            render_controller();
+            render_prompts();
         }
         _ => {}
     }
@@ -452,19 +486,21 @@ fn render_controller() {
         let pad = active_pad(m);
         let mapping = active_mapping(m);
         let capturing = m.capture.as_ref().map(|c| c.action.clone());
+        let style = m.pad_style;
         let rows: Vec<MMap> = ACTIONS
             .iter()
             .map(|(action, label)| {
-                let b = mapping.iter().find(|(_, a)| a == action).map(|(b, _)| *b);
+                let now = capturing.as_deref() == Some(action);
+                let b = mapping.iter().find(|(_, a)| a == action).map(|(b, _)| *b).filter(|_| !now);
+                let (round, tint) = b.map_or((false, None), |b| button_look(b, style));
                 MMap {
                     action: (*action).into(),
                     label: (*label).into(),
-                    capturing: capturing.as_deref() == Some(action),
-                    button: if capturing.as_deref() == Some(action) {
-                        "Press a button…".into()
-                    } else {
-                        b.map_or_else(|| "None".to_string(), button_name).into()
-                    },
+                    capturing: now,
+                    button: if now { "Press a button…".into() } else { b.map_or_else(|| "None".to_string(), |b| button_name(b, style)).into() },
+                    round,
+                    tinted: tint.is_some(),
+                    tint: tint.unwrap_or_default(),
                 }
             })
             .collect();
@@ -477,6 +513,7 @@ fn render_controller() {
         s.set_maps_enabled(pad.is_some());
         s.set_dead_zone(format!("{}%", (m.controller.dead_zone * 100.0).round()).into());
         s.set_map_reset_enabled(pad.as_ref().is_some_and(|p| m.controller.mapping_for(p).is_some()));
+        s.set_pad_icons(PAD_STYLES[m.pad_style].1.into());
         bump(m);
     });
 }
@@ -530,7 +567,7 @@ pub fn captured(app: &Rc<App>, button: u32, pad: &str) {
     md(|m| {
         let current = m.controller.mapping_for(pad).cloned().unwrap_or_else(launchpad_core::media::pad::default_mapping);
         let out = assign_button(&current, &action, button);
-        let (b, a) = (button_name(button), action_label(&action));
+        let (b, a) = (button_name(button, m.pad_style), action_label(&action));
         let status = match (&out.swapped, &out.unmapped) {
             (Some(s), _) => format!("{b} is now {a}. {} moved to its old button.", action_label(s)),
             (_, Some(u)) => format!("{b} is now {a}. {} has no button now.", action_label(u)),
@@ -568,7 +605,7 @@ fn save_library_defaults(app: &Rc<App>, library: &str, recursive: bool) {
     render_library(app);
 }
 
-fn render_library(app: &App) {
+pub(super) fn render_library(app: &App) {
     let (l, r) = library_defaults(app);
     let order = super::folder_order(app);
     md(|m| {
@@ -577,9 +614,29 @@ fn render_library(app: &App) {
         s.set_lib_folders(ModelRc::new(VecModel::from(folders)));
         s.set_lib_type(if l == "videos" { "Videos" } else { "Games" }.into());
         s.set_lib_recursive(r);
-        s.set_list_view(super::list_view(app));
+        s.set_lib_missing(m.entries.iter().filter(|e| !e.available()).count() as i32);
+        s.set_lib_games(m.entries.iter().filter(|e| e.library() == "games").count() as i32);
+        s.set_armed(m.armed.unwrap_or("").into());
         bump(m);
     });
+}
+
+/// Settings → Library's clean-up: the first press arms the button, the second
+/// removes the missing titles (or every game) and their art.
+fn clean_up(app: &Rc<App>, what: &'static str) {
+    if md(|m| m.armed.replace(what) != Some(what)).unwrap_or(false) {
+        return render_library(app);
+    }
+    md(|m| m.armed = None);
+    let removed = super::library(app, |l| l.remove_entries(|e| if what == "games" { e.library() == "games" } else { !e.available() }));
+    match removed {
+        Ok(n) => toast(&format!("Removed {n} {}{}", if what == "games" { "game" } else { "missing title" }, if n == 1 { "" } else { "s" })),
+        Err(e) => toast(&e.to_string()),
+    }
+    super::reload(app);
+    render_library(app);
+    // The pressed button is now disabled (nothing left to remove): keep the focus somewhere real.
+    set_focus(app, "sec:library");
 }
 
 #[cfg(test)]

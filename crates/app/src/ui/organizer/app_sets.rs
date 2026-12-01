@@ -9,7 +9,7 @@ use crate::ui::{post, App};
 use crate::win::display;
 use crate::win::{launch, windowmgr};
 use launchpad_core::items;
-use launchpad_core::organizer::app_sets::{self, AppSet};
+use launchpad_core::organizer::app_sets::{self, AppSet, Slot};
 use launchpad_core::organizer::layouts as core_layouts;
 use launchpad_core::organizer::scenes::{self as core_scenes, SceneApp};
 use launchpad_core::organizer::OpenWindow;
@@ -25,7 +25,7 @@ const SETTLE: Duration = Duration::from_millis(1000);
 const SECOND_PASS: Duration = Duration::from_millis(1500);
 
 const GONE: &str = "That app set no longer exists.";
-const EMPTY: &str = "This app set has no apps yet. Add some under Settings → Window organizer → App sets.";
+const EMPTY: &str = "This app set has no apps yet. Add some under Settings → Window organizer → Edit App Sets.";
 
 fn open_windows() -> Vec<OpenWindow> {
     windowmgr::windows().iter().map(|w| w.open_window()).collect()
@@ -57,6 +57,28 @@ fn plural(n: usize, one: &str) -> String {
     format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
+/// What a slot launches, as a grid item.
+fn slot_entry(apps: &[Entry], s: &Slot) -> Option<Entry> {
+    if let Some(path) = &s.path {
+        return Entry::from_value(serde_json::json!({ "kind": "app", "type": "path", "target": path, "name": s.name.as_deref().unwrap_or(path) }));
+    }
+    apps.iter().find(|e| e.str("id") == Some(s.item.as_str())).cloned()
+}
+
+/// A grid tile that launches a set: `type` "appset", `target` the set's id.
+pub const TILE_TYPE: &str = "appset";
+
+/// The set a grid tile launches, if it's a set's tile.
+pub fn tile_set(e: &Entry) -> Option<String> {
+    e.str("target").filter(|_| e.str("type") == Some(TILE_TYPE)).map(str::to_owned)
+}
+
+/// Launches set `id` from its grid tile, out of the way of the windows being placed.
+pub fn launch_tile(app: &Rc<App>, id: &str) {
+    app.hide();
+    launch(app, id, |app, msg| app.notify("App set", &msg));
+}
+
 /// Launches set `id`; `done` gets what happened, for the panel or an alert.
 pub fn launch(app: &Rc<App>, id: &str, done: impl FnOnce(&Rc<App>, String) + Send + 'static) {
     let busy = match Busy::take() {
@@ -65,10 +87,11 @@ pub fn launch(app: &Rc<App>, id: &str, done: impl FnOnce(&Rc<App>, String) + Sen
     };
     let data = core_layouts::load(&app.data_dir);
     let Some(set) = app_sets::read(&data).into_iter().find(|s| s.id == id) else { return done(app, GONE.into()) };
-    // Each slot's grid item; ones deleted from the grid since are skipped.
+    // Each slot's grid item (ones deleted from the grid since are skipped),
+    // or the program of an app added while it was open.
     let items: Vec<(usize, Entry)> = {
         let apps = app.apps.borrow();
-        set.slots.iter().enumerate().filter_map(|(i, s)| Some((i, apps.iter().find(|e| e.str("id") == Some(s.item.as_str()))?.clone()))).collect()
+        set.slots.iter().enumerate().filter_map(|(i, s)| Some((i, slot_entry(&apps, s)?))).collect()
     };
     if items.is_empty() {
         return done(app, EMPTY.into());
@@ -116,7 +139,9 @@ pub fn launch(app: &Rc<App>, id: &str, done: impl FnOnce(&Rc<App>, String) + Sen
             match launch::launch_item(&entry.0) {
                 Ok(()) => {
                     launched += 1;
-                    recorded.push(entry.str("id").unwrap_or("").to_owned());
+                    if let Some(id) = entry.str("id") {
+                        recorded.push(id.to_owned());
+                    }
                 }
                 Err(_) => not_started.push(name),
             }

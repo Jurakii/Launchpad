@@ -74,7 +74,7 @@ const ITEMS: [(usize, &str, &str, &str); 38] = [
     (5, "ScreenScraper developer login", "Leave empty to use the one Launchpad was built with. A developer id comes from ScreenScraper's forum.", "developer id password"),
     (0, "Show the edit button when hovering over an app", "The pencil in the corner of an app. Right-click an app to edit it either way.", ""),
     (6, "Data folder", "Where your apps, settings and the files you drag in are saved. Changing it copies them to the new folder and restarts Launchpad.", "Default Next to Launchpad.exe Custom folder storage location portable"),
-    (4, "App sets", "Apps from your grid that open together with one click, each in a zone of a layout. Launch them from the scenes button on the panel.", "Edit App Sets…"),
+    (4, "App sets", "Several apps that open together with one click, each in its own zone of a layout. Add apps from your grid or ones open right now, then launch the set from a desktop tile, a hotkey, or the scenes button on the panel.", "Edit App Sets…"),
     (4, "When an app set's apps are already open", "Close and reopen: their windows close (an app may ask you to save first) and the apps start fresh in place. Use the open windows: windows already open move into place, and only apps that aren't running are started.", "Close and reopen them Use the open windows relaunch reuse"),
 ];
 
