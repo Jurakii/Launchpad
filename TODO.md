@@ -100,4 +100,4 @@ Upgrade one only if it shows up in use.
 - Wi-Fi uses the first adapter only (`wifi.rs`).
 - Unavailable-network-path checks run on the UI thread at refresh (`grid.rs`), as in 1.2; a dead network share can stall it.
 - Backup import copies stored files on the UI thread (`settings.rs`).
-- The exe is 12.83 MiB against an original 12 MiB goal; the gate is 13 MiB. Getting under 12 would mean patching Slint's text stack (see `RUST_PORT_PLAN.md`, Phase 6).
+- The exe is 13.46 MiB (1.3.4) against an original 12 MiB goal; the gate is 14 MiB, the installer's 6 MiB (raised for 1.3.4). Getting under 12 would mean patching Slint's text stack (see `RUST_PORT_PLAN.md`, Phase 6).

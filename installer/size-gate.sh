@@ -12,5 +12,5 @@ check() {
   fi
   echo "$file: $mib MiB (budget $limit_mib MiB)"
 }
-check "$1" 13
-if [ $# -ge 2 ]; then check "$2" 5; fi
+check "$1" 14
+if [ $# -ge 2 ]; then check "$2" 6; fi

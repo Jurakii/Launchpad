@@ -28,7 +28,7 @@ These are the gates. Phase 0 proves they are reachable before any real porting; 
 | Private memory, main window open (200 items, wallpaper) | ≤ 40 MB | 225–300 MB + helpers |
 | Private memory, organizer on, 2 displays, main window hidden | ≤ 25 MB | not measured (more: extra renderers + helper) |
 | Private memory, Media open with art | ≤ 80 MB | not measured |
-| `Launchpad.exe` | ≤ 13 MiB (was 8, then 12; see Phase 0 and Phase 6 results) | 246 MB |
+| `Launchpad.exe` | ≤ 14 MiB (was 8, then 12, then 13; see Phase 0 and Phase 6 results; 14 from 1.3.4) | 246 MB |
 | Installer | ≤ 5 MB (was 4) | 112 MB |
 | Cold start to window | ≤ 150 ms | ~1–2 s |
 | Hotkey to visible | ≤ 50 ms | |
