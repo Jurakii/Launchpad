@@ -111,10 +111,11 @@ export global MediaState {
     // (window y) the Page records so what scrolls up fades out under it.
     in-out property <length> fade-top;
     out property <bool> pinned: layout != "rows" && show-hero && !empty;
-    // How visible something is whose middle is at window y `mid`.
-    public pure function fade(mid: length) -> float {
+    // How visible something `h` tall is whose middle is at window y `mid`:
+    // it fades as its top nears the scroll area's top, gone at its middle.
+    public pure function fade(mid: length, h: length) -> float {
         if !root.pinned { return 1; }
-        clamp((mid - root.fade-top) / 60px, 0, 1)
+        clamp((mid - root.fade-top) / max(60px, h * 0.6), 0, 1)
     }
     // Settings → Controller: whose button names and icons to show.
     in property <string> pad-icons: "Xbox";
@@ -201,7 +202,9 @@ export component Nav inherits Rectangle {
         border-radius: root.border-radius + root.ring-gap + root.ring;
         border-width: root.ring;
         border-color: MediaTheme.text;
-        visible: root.focused;
+        // Faded in and out, not just shown (Settings > Display can turn it off).
+        opacity: root.focused ? 1 : 0;
+        animate opacity { duration: MediaState.smooth ? 150ms : 0ms; }
     }
     if root.clickable: TouchArea {
         enabled: root.enabled;
@@ -602,7 +605,11 @@ component TileView inherits Nav {
     border-width: root.focused ? 1px : 0px;
     border-color: MediaTheme.accent;
     clip: false;
-    opacity: (root.enabled ? 1 : 0.5) * MediaState.fade(root.absolute-position.y + root.height / 2);
+    opacity: (root.enabled ? 1 : 0.5) * MediaState.fade(root.absolute-position.y + root.height / 2, root.height);
+    // The focused tile grows a little, easing in and out.
+    transform-scale: root.focused ? 1.06 : 1;
+    animate transform-scale { duration: MediaState.smooth ? 160ms : 0ms; easing: ease-out; }
+    animate border-color { duration: MediaState.smooth ? 160ms : 0ms; }
     accessible-role: button;
     accessible-label: tile.available ? tile.name : tile.name + ", file not found";
     Rectangle {
@@ -649,7 +656,7 @@ component GameRow inherits Nav {
     border-radius: 10px;
     background: root.focused ? MediaTheme.raised : transparent;
     animate background { duration: MediaState.smooth ? 150ms : 0ms; }
-    opacity: (root.enabled ? 1 : 0.5) * MediaState.fade(root.absolute-position.y + root.height / 2);
+    opacity: (root.enabled ? 1 : 0.5) * MediaState.fade(root.absolute-position.y + root.height / 2, root.height);
     accessible-role: button;
     accessible-label: tile.available ? tile.name : tile.name + ", file not found";
     HorizontalLayout {
@@ -794,7 +801,7 @@ component HomeRows inherits VerticalLayout {
     for row in MediaState.rows: VerticalLayout {
         spacing: 0px;
         padding-bottom: 6px;
-        H2 { text: row.title; opacity: MediaState.fade(self.absolute-position.y + self.height / 2); }
+        H2 { text: row.title; opacity: MediaState.fade(self.absolute-position.y + self.height / 2, self.height); }
         if MediaState.layout == "rows": Strip {
             tiles: row.tiles;
             wide: row.wide;
