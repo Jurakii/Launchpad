@@ -105,6 +105,17 @@ export global MediaState {
     in property <bool> show-continue: true;
     in property <bool> show-hero: true;
     in property <bool> show-clock: true;
+    // Smooth scrolling and focus changes; off: everything jumps.
+    in property <bool> smooth: true;
+    // Grid and List keep the title pinned above the scroll area, whose top
+    // (window y) the Page records so what scrolls up fades out under it.
+    in-out property <length> fade-top;
+    out property <bool> pinned: layout != "rows" && show-hero && !empty;
+    // How visible something is whose middle is at window y `mid`.
+    public pure function fade(mid: length) -> float {
+        if !root.pinned { return 1; }
+        clamp((mid - root.fade-top) / 60px, 0, 1)
+    }
     // Settings → Controller: whose button names and icons to show.
     in property <string> pad-icons: "Xbox";
     // Settings → Library's clean-up: counts, and the button waiting for a second press.
@@ -493,6 +504,7 @@ component Page inherits Rectangle {
     property <int> epoch: MediaState.epoch;
     property <string> born;
     function report() {
+        MediaState.fade-top = root.absolute-position.y;
         MediaState.report("page", root.absolute-position.x, root.absolute-position.y, root.width, root.height, root.born);
     }
     init => {
@@ -502,10 +514,12 @@ component Page inherits Rectangle {
     changed width => { root.report(); }
     changed height => { root.report(); }
     changed epoch => { root.report(); }
+    changed absolute-position => { root.report(); }
     fl := Flickable {
         width: root.width;
         height: root.height;
         content-y <=> MediaState.page-y;
+        animate content-y { duration: MediaState.smooth ? 220ms : 0ms; easing: ease-out; }
         content-height: max(self.height, body.preferred-height);
         body := VerticalLayout {
             width: fl.width;
@@ -588,6 +602,7 @@ component TileView inherits Nav {
     border-width: root.focused ? 1px : 0px;
     border-color: MediaTheme.accent;
     clip: false;
+    opacity: (root.enabled ? 1 : 0.5) * MediaState.fade(root.absolute-position.y + root.height / 2);
     accessible-role: button;
     accessible-label: tile.available ? tile.name : tile.name + ", file not found";
     Rectangle {
@@ -633,6 +648,8 @@ component GameRow inherits Nav {
     height: 56px;
     border-radius: 10px;
     background: root.focused ? MediaTheme.raised : transparent;
+    animate background { duration: MediaState.smooth ? 150ms : 0ms; }
+    opacity: (root.enabled ? 1 : 0.5) * MediaState.fade(root.absolute-position.y + root.height / 2);
     accessible-role: button;
     accessible-label: tile.available ? tile.name : tile.name + ", file not found";
     HorizontalLayout {
@@ -732,85 +749,105 @@ component Wrap inherits Rectangle {
     }
 }
 
-component Home inherits Page {
-    // The focused game's title: its logo big, or its name, over its banner.
-    if !MediaState.empty && MediaState.show-hero: VerticalLayout {
-        spacing: 10px;
-        padding-top: 24px;
-        padding-bottom: 32px;
-        // A fixed-size title box and a one-line info, so moving between
-        // games (logo or not, loaded or not yet) never moves the rows below.
-        Rectangle {
-            height: 200px;
-            if MediaState.hero-has-logo: Image {
-                x: 0;
-                width: min(640px, parent.width);
-                height: parent.height;
-                source: MediaState.hero-logo;
-                image-fit: contain;
-                horizontal-alignment: left;
-                vertical-alignment: bottom;
-            }
-            if !MediaState.hero-has-logo: Text {
-                x: 0;
-                width: min(900px, parent.width);
-                height: parent.height;
-                text: MediaState.hero-name;
-                font-size: 52px;
-                font-weight: 800;
-                color: MediaTheme.text;
-                wrap: word-wrap;
-                overflow: elide;
-                vertical-alignment: bottom;
-            }
+// The focused game's title: its logo big, or its name, over its banner.
+component HomeHero inherits VerticalLayout {
+    spacing: 10px;
+    padding-top: 24px;
+    padding-bottom: 32px;
+    // A fixed-size title box and a one-line info, so moving between
+    // games (logo or not, loaded or not yet) never moves the rows below.
+    Rectangle {
+        height: 200px;
+        if MediaState.hero-has-logo: Image {
+            x: 0;
+            width: min(640px, parent.width);
+            height: parent.height;
+            source: MediaState.hero-logo;
+            image-fit: contain;
+            horizontal-alignment: left;
+            vertical-alignment: bottom;
         }
-        Text {
-            text: MediaState.hero-info;
-            color: MediaTheme.text.with-alpha(0.78);
-            font-size: 18px;
-            overflow: elide;
-            max-width: 900px;
-        }
-    }
-    if !MediaState.empty: VerticalLayout {
-        spacing: 6px;
-        for row in MediaState.rows: VerticalLayout {
-            spacing: 0px;
-            padding-bottom: 6px;
-            H2 { text: row.title; }
-            if MediaState.layout == "rows": Strip {
-                tiles: row.tiles;
-                wide: row.wide;
-            }
-            if MediaState.layout == "grid": Wrap {
-                tiles: row.tiles;
-                wide: row.wide;
-            }
-            if MediaState.layout == "list": VerticalLayout {
-                padding-top: 8px;
-                spacing: 2px;
-                for t in row.tiles: GameRow { tile: t; nav-id: t.nav; }
-            }
-        }
-    }
-    if MediaState.empty: VerticalLayout {
-        padding-top: 140px;
-        spacing: 12px;
-        alignment: start;
-        Text {
-            text: MediaState.empty-title;
-            font-size: 28px;
-            font-weight: 600;
+        if !MediaState.hero-has-logo: Text {
+            x: 0;
+            width: min(900px, parent.width);
+            height: parent.height;
+            text: MediaState.hero-name;
+            font-size: 52px;
+            font-weight: 800;
             color: MediaTheme.text;
-            horizontal-alignment: center;
+            wrap: word-wrap;
+            overflow: elide;
+            vertical-alignment: bottom;
         }
-        Muted {
-            text: "Add a game, a player, or a folder of games or videos to fill your library.";
-            horizontal-alignment: center;
+    }
+    Text {
+        text: MediaState.hero-info;
+        color: MediaTheme.text.with-alpha(0.78);
+        font-size: 18px;
+        overflow: elide;
+        max-width: 900px;
+    }
+}
+
+component HomeRows inherits VerticalLayout {
+    spacing: 6px;
+    for row in MediaState.rows: VerticalLayout {
+        spacing: 0px;
+        padding-bottom: 6px;
+        H2 { text: row.title; opacity: MediaState.fade(self.absolute-position.y + self.height / 2); }
+        if MediaState.layout == "rows": Strip {
+            tiles: row.tiles;
+            wide: row.wide;
         }
-        HorizontalLayout {
-            alignment: center;
-            MButton { nav-id: "home:add"; text: "Add"; primary: true; }
+        if MediaState.layout == "grid": Wrap {
+            tiles: row.tiles;
+            wide: row.wide;
+        }
+        if MediaState.layout == "list": VerticalLayout {
+            padding-top: 8px;
+            spacing: 2px;
+            for t in row.tiles: GameRow { tile: t; nav-id: t.nav; }
+        }
+    }
+}
+
+component HomeEmpty inherits VerticalLayout {
+    padding-top: 140px;
+    spacing: 12px;
+    alignment: start;
+    Text {
+        text: MediaState.empty-title;
+        font-size: 28px;
+        font-weight: 600;
+        color: MediaTheme.text;
+        horizontal-alignment: center;
+    }
+    Muted {
+        text: "Add a game, a player, or a folder of games or videos to fill your library.";
+        horizontal-alignment: center;
+    }
+    HorizontalLayout {
+        alignment: center;
+        MButton { nav-id: "home:add"; text: "Add"; primary: true; }
+    }
+}
+
+// Rows scroll the title away with them; Grid and List keep it pinned on
+// top and the tiles fade out under it.
+component Home inherits Rectangle {
+    VerticalLayout {
+        if MediaState.pinned: HomeHero {
+            vertical-stretch: 0;
+            padding-left: 40px;
+            padding-right: 40px;
+            padding-top: 52px;
+            padding-bottom: 8px;
+        }
+        Page {
+            vertical-stretch: 1;
+            if !MediaState.pinned && !MediaState.empty && MediaState.show-hero: HomeHero { }
+            if !MediaState.empty: HomeRows { }
+            if MediaState.empty: HomeEmpty { }
         }
     }
 }
@@ -1341,6 +1378,10 @@ component Display inherits VerticalLayout {
         HorizontalLayout {
             alignment: start;
             MCheck { nav-id: "disp:clock"; width: root.control-w; text: "Show the clock"; checked: MediaState.show-clock; }
+        }
+        HorizontalLayout {
+            alignment: start;
+            MCheck { nav-id: "disp:anim"; width: root.control-w; text: "Smooth scrolling and animations"; checked: MediaState.smooth; }
         }
         Small { text: "List icons come from Customize art (Find Art Online fills them from SteamGridDB)."; }
     }

@@ -189,6 +189,7 @@ pub fn activate(app: &Rc<App>, kind: &str, rest: &str) {
                 "continue" => HIDE_CONTINUE_KEY,
                 "hero" => HIDE_HERO_KEY,
                 "clock" => HIDE_CLOCK_KEY,
+                "anim" => super::NO_ANIM_KEY,
                 _ => return,
             };
             app.set_pref(key, (!hidden(app, key)).then_some("1"));

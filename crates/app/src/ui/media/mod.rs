@@ -50,6 +50,8 @@ pub const TILE_SIZES: [(&str, &str, f32); 3] = [("small", "Small", 0.8), ("mediu
 pub const HIDE_CONTINUE_KEY: &str = "launchpad-media-hide-continue";
 pub const HIDE_HERO_KEY: &str = "launchpad-media-hide-hero";
 pub const HIDE_CLOCK_KEY: &str = "launchpad-media-hide-clock";
+/// "1" turns off smooth scrolling and focus animations (Settings → Display).
+pub const NO_ANIM_KEY: &str = "launchpad-media-no-anim";
 /// Whose button names and icons to show (Settings → Controller): an index into PAD_STYLES.
 pub const PAD_ICONS_KEY: &str = "launchpad-media-pad-icons";
 pub const PAD_STYLES: [(&str, &str); 3] = [("xbox", "Xbox"), ("playstation", "PlayStation"), ("nintendo", "Nintendo")];
@@ -141,6 +143,11 @@ pub(crate) struct Media {
     /// The entry the home hero shows.
     hero: String,
     rects: HashMap<String, (Rect, i32)>,
+    /// The page's scroll when each rect was reported: the scroll animates, so
+    /// a rect is only meaningful with the scroll it was measured at.
+    rect_scroll: HashMap<String, f32>,
+    /// The scroll Rust last asked for, and when: the end of the animation.
+    scroll_target: Option<(f32, std::time::Instant)>,
     epoch: i32,
     pad_input: bool,
     running: Option<Running>,
@@ -285,6 +292,8 @@ pub fn open(app: &Rc<App>) {
         home_focus: None,
         hero: String::new(),
         rects: HashMap::new(),
+        rect_scroll: HashMap::new(),
+        scroll_target: None,
         epoch: 0,
         pad_input: false,
         running: None,
@@ -495,6 +504,7 @@ fn bind(win: &MediaWindow) {
                 m.rects.remove(id.as_str());
             } else {
                 m.rects.insert(id.to_string(), (Rect { x, y, w, h }, m.epoch));
+                m.rect_scroll.insert(id.to_string(), st(m).get_page_y());
             }
         });
     });
@@ -675,22 +685,35 @@ pub fn set_focus(app: &Rc<App>, id: &str) {
     super::later(move |_| reveal(&id));
 }
 
+/// Scrolls the page to `y`, animated (see media.slint's Page).
+fn scroll_to(m: &mut Media, y: f32) {
+    st(m).set_page_y(y);
+    m.scroll_target = Some((y, std::time::Instant::now()));
+}
+
 /// Scrolls the screen so the focused element is in it.
 fn reveal(id: &str) {
     md(|m| {
         // The top bar: the page goes back to its top, title and all.
         if area(id) == 1 {
-            st(m).set_page_y(0.0);
+            scroll_to(m, 0.0);
             return;
         }
         let (Some((page, _)), Some((r, _))) = (m.rects.get("page"), m.rects.get(id)) else { return };
+        let (page, r) = (*page, *r);
         const MARGIN: f32 = 24.0;
-        let s = st(m);
-        let y = s.get_page_y();
-        if r.y < page.y + MARGIN {
-            s.set_page_y((y + page.y + MARGIN - r.y).min(0.0));
-        } else if r.y + r.h > page.y + page.h - MARGIN {
-            s.set_page_y(y - (r.y + r.h - (page.y + page.h - MARGIN)));
+        // Where the scroll is headed: Rust's last target while its animation
+        // may still run, else where it is (the wheel moves it too).
+        let y = match m.scroll_target {
+            Some((t, at)) if at.elapsed() < Duration::from_millis(400) => t,
+            _ => st(m).get_page_y(),
+        };
+        // The element where it will be at that scroll.
+        let ry = r.y - m.rect_scroll.get(id).copied().unwrap_or(y) + y;
+        if ry < page.y + MARGIN {
+            scroll_to(m, (y + page.y + MARGIN - ry).min(0.0));
+        } else if ry + r.h > page.y + page.h - MARGIN {
+            scroll_to(m, y - (ry + r.h - (page.y + page.h - MARGIN)));
         }
     });
 }
@@ -704,7 +727,7 @@ pub fn show_screen(app: &Rc<App>, name: &'static str) {
         m.rects.clear();
         let s = st(m);
         s.set_screen(name.into());
-        s.set_page_y(0.0);
+        scroll_to(m, 0.0);
         bump(m);
         match name {
             "home" => m.home_focus.clone().filter(|f| m.tiles.iter().enumerate().any(|(ri, (_, ids, _))| ids.iter().any(|id| *f == format!("tile:{ri}:{id}")))),
@@ -871,6 +894,7 @@ pub fn render_home(app: &Rc<App>) {
         s.set_show_continue(!hidden(app, HIDE_CONTINUE_KEY));
         s.set_show_hero(!hidden(app, HIDE_HERO_KEY));
         s.set_show_clock(!hidden(app, HIDE_CLOCK_KEY));
+        s.set_smooth(!hidden(app, NO_ANIM_KEY));
         let rows = home_rows(m, &order, !hidden(app, HIDE_CONTINUE_KEY));
         let mut models = Vec::new();
         let mut out = Vec::new();
@@ -1012,7 +1036,7 @@ fn set_tab(app: &Rc<App>, tab: &'static str) {
     md(|m| {
         m.tab = tab;
         m.home_focus = None;
-        st(m).set_page_y(0.0);
+        scroll_to(m, 0.0);
     });
     render_home(app);
     if md(|m| m.screen == "home").unwrap_or(false) {
